@@ -684,6 +684,31 @@ static bool isBinaryScaleExpr(const ExprPtr& e) {
     }
 }
 
+// Pure numeric/boolean constant trees (e.g. a literal "scale": 0.0 pose track in a sleep or
+// blink animation) are animation-driven poses, NOT persistent visibility conditions: they only
+// apply while that animation plays. Converting a constant 0 into a permanent setVisible(false)
+// rule would hide the part unconditionally and clobber the original scale track, so only
+// variable/query-dependent binary expressions qualify for static visibility bindings.
+static bool isConstantScaleExpr(const ExprPtr& e) {
+    if (!e) return false;
+    switch (e->kind) {
+        case ExprKind::Number: return true;
+        case ExprKind::Identifier: return e->text == "true" || e->text == "false";
+        case ExprKind::Unary:
+            return e->children.size() == 1 && isConstantScaleExpr(e->children[0]);
+        case ExprKind::Binary:
+            if (e->children.size() != 2) return false;
+            for (const auto& c : e->children) if (!isConstantScaleExpr(c)) return false;
+            return true;
+        case ExprKind::Ternary:
+            if (e->children.size() != 3) return false;
+            for (const auto& c : e->children) if (!isConstantScaleExpr(c)) return false;
+            return true;
+        default:
+            return false;
+    }
+}
+
 AnimationConversionResult GeometryConverter::convertAnimations(
     const std::vector<json>& animationRoots,
     const std::map<std::string, std::string>& boneUuids,
@@ -862,7 +887,8 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                         if (scaleCount == 1 && singleScaleKf.value("data_points", json::array()).size() == 1) {
                             auto sr = compileMolang(scaleRawExpr, sem, lopts, MolangOutputMode::Expression);
                             if (sr.ok() && sr.program.statements.size() == 1 && sr.program.statements[0] &&
-                                sr.program.statements[0]->kind == StmtKind::Expr && isBinaryScaleExpr(sr.program.statements[0]->rhs)) {
+                                sr.program.statements[0]->kind == StmtKind::Expr && isBinaryScaleExpr(sr.program.statements[0]->rhs) &&
+                                !isConstantScaleExpr(sr.program.statements[0]->rhs)) {
                                 pendingVis.push_back({boneUuids.at(bone), anim["uuid"].get<std::string>(), sr.lua});
                             }
                         }

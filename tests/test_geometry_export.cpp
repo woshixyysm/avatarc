@@ -48,6 +48,25 @@ void testGeometry() {
         CHECK(bc.animations[0]["animators"][g.boneUuids["head"]]["keyframes"][0]["data_points"][0]["x"].is_string());
         auto bcNull = conv.convertAnimations({bAnim}, g.boneUuids, false, 2);
         CHECK(bcNull.ok() && bcNull.animations[1]["animators"][g.boneUuids["body"]]["keyframes"][0]["data_points"][0]["x"].is_string());
+        // Literal constant scale=0 in a state animation (e.g. sleep closing eyes) is a pose track,
+        // not a static visibility binding: it must stay a scale keyframe and produce no cond rule.
+        json cAnim = json::parse(R"JSON({"animations":{"a.sleep":{"bones":{"head":{"scale":0.0}}},"a.blink":{"bones":{"head":{"scale":{"0.0":[1,1,1],"0.5":[1,0,1],"1.0":[1,1,1]}}}}}})JSON");
+        std::vector<ScaleVisibilityBinding> cvis;
+        auto bcConst = conv.convertAnimations({cAnim}, g.boneUuids, false, 2, &cvis);
+        CHECK(bcConst.ok() && cvis.empty());
+        bool foundZeroScale = false;
+        for (const auto& a : bcConst.animations) {
+            if (!a["animators"].contains(g.boneUuids["head"])) continue;
+            if (a["animators"][g.boneUuids["head"]]["keyframes"].size() != 1) continue; // a.sleep, not a.blink
+            for (const auto& k : a["animators"][g.boneUuids["head"]]["keyframes"]) {
+                if (k.value("channel", std::string()) == "scale") {
+                    const auto& dp = k["data_points"][0];
+                    auto isZero = [](const json& v) { return (v.is_number() && v.get<double>() == 0.0) || (v.is_string() && (v.get<std::string>() == "0" || v.get<std::string>() == "0.0")); };
+                    if (isZero(dp["x"]) && isZero(dp["y"]) && isZero(dp["z"])) foundZeroScale = true;
+                }
+            }
+        }
+        CHECK(foundZeroScale);
     }
     auto da = conv.convertAnimations({directAnim}, g.boneUuids, false);
     CHECK(da.ok());
