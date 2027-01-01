@@ -54,4 +54,4 @@ For full-model regression (example Satori), run `compile` to a temporary folder 
 
 ## 5. Notes on platform scope
 
-POSIX FFmpeg code paths use `posix_spawnp` with an explicit `argv` array (no shell quoting) plus `poll()` and a bounded cap/timeout; they are statically reviewed on the Windows dev machine and should additionally be built and smoke-tested on a Linux runner when available.
+POSIX FFmpeg code paths use `posix_spawnp` with an explicit `argv` array (no shell quoting) plus `poll()` and a bounded cap/timeout. They compile cleanly into a stripped GNU/Linux x86-64 ELF (both `avatarc` and `avatarc_tests`) cross-compiled via Zig `c++ -target x86_64-linux-gnu.2.31` (linked dynamically against glibc core libraries only, with static bundled libc++ and max symbol version `GLIBC_2.29`). Because the Windows build host has no WSL/Docker/QEMU runtime installed, the Linux ELF is verified structurally (`llvm-readobj` headers, `PT_INTERP`, `DT_NEEDED`, symbol versions); runtime CTest and LuaJ suites are executed on the native Windows Release binary of the same C++ tree. Running `ctest` on an actual Linux host/runner is still recommended for runtime POSIX verification.
