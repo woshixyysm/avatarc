@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ysm2figura/path_safety.hpp"
 #include "test_common.hpp"
+#include "../src/project_internal.hpp"
 
 void testCpmProject() {
     auto base = std::filesystem::temp_directory_path() / "ysm2figura_cpm_unit";
@@ -419,5 +420,80 @@ void testReview4Boundaries() {
         CHECK(el.ok() && el.lua.find("-(2 ^") != std::string::npos && el.lua.find("1 - math.pow(2, -10") == std::string::npos);
         auto dr = compileMolang("math.die_roll_integer(3, t.a, t.b)", so, lo, MolangOutputMode::Expression);
         CHECK(dr.ok() && dr.lua.find("__lo > __hi") != std::string::npos && dr.lua.find("math.random(__lo, __hi)") != std::string::npos);
+    }
+}
+
+
+void testWheelAndLocomotionSlots() {
+    // 1. Wheel Lua uses a priority above resident controllers and explicit handle ownership lock;
+    // controller glue respects that lock instead of clobbering wheel priority/blend every tick.
+    {
+        json props = json{{"extra_animation", {{"emote_a", "Wave A"}, {"emote_b", "Wave B"}}}};
+        std::vector<Diagnostic> ds;
+        std::string wlua = project_internal::generateWheelLua(props, "main", SemanticOptions{}, LuaGenOptions{}, ds);
+        CHECK(wlua.find("local WHEEL_PRIORITY = 100000") != std::string::npos);
+        CHECK(wlua.find("_G.__ysm_wheel_owned = owned") != std::string::npos);
+        CHECK(wlua.find("owned[a] = true") != std::string::npos && wlua.find("owned[curExtraAnim] = nil") != std::string::npos);
+        CHECK(wlua.find("a:restart()") != std::string::npos);
+        CHECK(wlua.find("ipairs(animations:getAnimations())") != std::string::npos);
+
+        json cj = json::parse(R"({"animation_controllers":{"player.main":{"initial_state":"idle","states":{"idle":{"animations":"idle_a","blend_transition":0.1}}}}})");
+        auto ctrls = AnimationController::fromJson(cj, ds);
+        auto cr = ControllerCompiler().compile(ctrls);
+        CHECK(cr.ok());
+        CHECK(cr.lua.find("local function __wheel_owns(a)") != std::string::npos);
+        CHECK(cr.lua.find("if not __wheel_owns(a) then a:setPriority(prio) end") != std::string::npos);
+        CHECK(cr.lua.find("if a and a:isPlaying() and not __wheel_owns(a) then") != std::string::npos);
+        CHECK(cr.lua.find("if __wheel_owns(f.a) then table.remove(__fading, i)") != std::string::npos);
+    }
+    // 2. Figura -> YSM auto extra wheel slots exclude fly/run/locomotion and converter alias slots,
+    // while keeping genuine long non-locomotion actions (and preserving explicit preserveLabels slots).
+    {
+        const std::string cu = "11111111-2222-3333-4444-555555555555";
+        json bb = json::object();
+        bb["name"] = "f2y_locomotion_test";
+        bb["model_format"] = "free";
+        bb["resolution"] = json{{"width", 64}, {"height", 64}};
+        bb["elements"] = json::array({json{{"type", "cube"}, {"uuid", cu}, {"name", "cube1"},
+                                          {"from", {0, 0, 0}}, {"to", {4, 4, 4}}, {"uv_offset", {0, 0}}}});
+        bb["outliner"] = json::array({json{{"name", "body"}, {"uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"},
+                                            {"origin", {0, 0, 0}}, {"children", {cu}}}});
+        bb["animations"] = json::array();
+        std::vector<std::pair<std::string, double>> specs = {
+            {"fly", 6.0}, {"Run", 4.5}, {"main.run2", 5.5}, {"fly_up", 7.0},
+            {"sneak", 4.2}, {"idle", 9.0}, {"swim_fast", 5.0}, {"dance_wave", 8.0}
+        };
+        for (const auto& sp : specs) {
+            json kf = json{{"channel", "rotation"}, {"time", 0.0}, {"data_points", json::array({json{{"x", 1.0}, {"y", 2.0}, {"z", 0.0}}})}};
+            json anim = json{{"name", sp.first}, {"length", sp.second}, {"loop", "loop"},
+                             {"animators", json::object({{"bone1", json{{"name", "body"}, {"type", "bone"}, {"keyframes", {kf}}}}})}};
+            bb["animations"].push_back(anim);
+        }
+        FiguraToYsmOptions fo; fo.synthesizeMotion = false;
+        auto r = convertFiguraToYsm(bb, fo);
+        CHECK(r.ok());
+        CHECK(r.textFiles.count("animations/extra.animation.json") > 0);
+        if (r.textFiles.count("animations/extra.animation.json")) {
+            auto ex = json::parse(r.textFiles.at("animations/extra.animation.json"));
+            auto yj = json::parse(r.textFiles.at("ysm.json"));
+            CHECK(yj.contains("properties") && yj["properties"].contains("extra_animation"));
+            std::set<std::string> extraSrcs;
+            for (auto it = yj["properties"]["extra_animation"].begin(); it != yj["properties"]["extra_animation"].end(); ++it)
+                if (it.value().is_string()) extraSrcs.insert(it.value().get<std::string>());
+            for (const auto& banned : {"fly", "Run", "main.run2", "fly_up", "sneak", "idle", "swim_fast"}) {
+                CHECK(!extraSrcs.count(banned));
+            }
+            CHECK(extraSrcs.count("dance_wave") == 1);
+            CHECK(ex["animations"].size() == 1);
+        }
+        // Explicit preserveLabels manifest selection still wins even if a label happens to be fly.
+        FiguraToYsmOptions fp = fo; fp.preserveLabels = true;
+        fp.preserveData = json{{"properties", {{"extra_animation", {{"fly", "CustomFlyAction"}}}}}};
+        auto rp = convertFiguraToYsm(bb, fp);
+        CHECK(rp.ok());
+        if (rp.ok()) {
+            auto yp = json::parse(rp.textFiles.at("ysm.json"));
+            CHECK(yp["properties"]["extra_animation"].value("fly", std::string()) == "CustomFlyAction");
+        }
     }
 }

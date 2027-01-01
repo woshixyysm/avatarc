@@ -704,10 +704,46 @@ FiguraToYsmResult convertFiguraToYsm(const json& bbmodel, const FiguraToYsmOptio
     json extraLabels = json::object();
     int extraCount = 0;
     std::set<std::string> usedExtraSrc;
+    // Locomotion and built-in state animations (including converter-generated copyAlias/synthMove slots
+    // and directional/variant run/fly/walk/swim names) belong to YSM's state controllers, NOT independent
+    // extra_animation roulette slots. Preserved manifest extra_animation labels below still take precedence.
+    auto isStandardLocomotionAnim = [](const std::string& rawName) {
+        std::string s = rawName;
+        auto dot = s.rfind('.');
+        if (dot != std::string::npos && dot + 1 < s.size()) s = s.substr(dot + 1);
+        for (auto& ch : s) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+        static const std::set<std::string> exact = {
+            "idle", "walk", "walking", "run", "running", "sprint", "sprinting",
+            "fly", "flying", "elytra", "elytra_fly", "glide", "gliding",
+            "swim", "swimming", "swim_stand", "swimming_up", "swim_idle",
+            "climb", "climbing", "sneak", "sneaking", "crouch", "crouching",
+            "ladder_up", "ladder_down", "ladder_stillness", "jump", "fall", "falling",
+            "sit", "boat", "passenger", "attacked", "hurt", "death", "sleep", "sleeping"
+        };
+        if (exact.count(s)) return true;
+        static const char* prefixes[] = {
+            "fly_", "flying_", "run_", "walk_", "sprint_", "swim_", "swimming_",
+            "climb_", "ladder_", "elytra_", "glide_", "sneak_", "crouch_"
+        };
+        for (const char* p : prefixes) {
+            size_t n = std::strlen(p);
+            if (s.size() > n && s.compare(0, n, p) == 0) return true;
+        }
+        static const char* stems[] = {"walk", "run", "fly", "swim", "sprint", "climb", "sneak"};
+        for (const char* st : stems) {
+            size_t n = std::strlen(st);
+            if (s.size() > n && s.compare(0, n, st) == 0) {
+                bool digits = true;
+                for (size_t k = n; k < s.size(); ++k) if (s[k] < '0' || s[k] > '9') { digits = false; break; }
+                if (digits) return true;
+            }
+        }
+        return false;
+    };
     for (const auto& cand : longAnimCandidates) {
         if (extraCount >= 8) break;
         const std::string& src = cand.first;
-        if (src == "idle" || src == "walk" || src == "run") continue;
+        if (isStandardLocomotionAnim(src)) continue;
         if (usedExtraSrc.count(src) || !mainAnims.contains(src)) continue;
         usedExtraSrc.insert(src);
         std::string slot = "extra" + std::to_string(extraCount);

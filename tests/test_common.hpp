@@ -54,6 +54,7 @@ void testSkinPackImageBounds();
 void testReview4Boundaries();
 void testMolangRuntimeContracts();
 void testReview6Boundaries();
+void testWheelAndLocomotionSlots();
 
 inline json sampleGeometry() {
     return json::parse(R"({
