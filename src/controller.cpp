@@ -252,29 +252,15 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
            "  return __enter_fn[ctrlId .. string.char(10) .. target] ~= nil\n"
            "end\n"
            "local __tick_fn = {}\nlocal __switch\n";
-    auto controllerPriority = [](const std::string& id) {
-        std::string k = id;
-        for (auto& c : k) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-        if (k.rfind("player.", 0) == 0) k = k.substr(7);
-        else if (k.rfind("controller.", 0) == 0) k = k.substr(11);
-        auto sw = [&](const char* p) { return k.rfind(p, 0) == 0; };
-        if (sw("pre_parallel")) return 10 * 100;
-        if (sw("pre_main")) return 20 * 100;
-        if (sw("post_main")) return 40 * 100;
-        if (sw("pre_hold")) return 45 * 100;
-        if (sw("hold")) return 50 * 100;
-        if (sw("post_hold")) return 55 * 100;
-        if (sw("parallel")) return 60 * 100;
-        if (sw("pre_use")) return 68 * 100;
-        if (sw("use")) return 70 * 100;
-        if (sw("post_use")) return 72 * 100;
-        if (sw("swing_items")) return 78 * 100;
-        if (sw("pre_swing")) return 76 * 100;
-        if (sw("swing")) return 80 * 100;
-        if (sw("post_swing")) return 85 * 100;
-        if (sw("main")) return 30 * 100;
-        return 35 * 100;
-    };
+    // All controller-driven slots share ONE Figura animation priority (Figura's default = 0).
+    // Figura's AnimationPlayer gates per Part via `lastAnimationPriority > anim.priority`, not per channel:
+    // a higher-priority rotation-only track (e.g. parallel at 6000) otherwise causes scale/position tracks of
+    // lower-priority visibility/pose animations (pre_parallel at 1000, post_main at 4000) on the same bone to
+    // be skipped wholesale (e.g. `scale=0` hide tracks ignored, limbs cut or extra blocks visible).
+    // At equal priority, `merge = true` makes Figura blend channels individually: rotation/position offsets
+    // accumulate weighted by `blend` (`strength` scales value from 0) and scales multiply around 1 (a scale=0
+    // track yields factor 0 and reliably hides the bone). This mirrors YSM/GeckoLib per-channel blending.
+    constexpr int kUniformSlotPriority = 0;
     lua << "local function __sync_slot(cid, a, w0, prio, zn)\n"
             "  if not a then return end\n"
             "  local l = __watch[cid] or {}\n"
@@ -311,7 +297,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
                 for (std::size_t ai = 0; ai < s.animations.size(); ++ai) {
                     const auto& a = s.animations[ai];
                     if (ai) lua << ", ";
-                    lua << "{n = " << luaQuote(a.animation) << ", p = " << (controllerPriority(c.id) + a.priority)
+                    lua << "{n = " << luaQuote(a.animation) << ", p = " << kUniformSlotPriority
                         << ", z = " << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false")
                         << ", w = function(t, delta) return __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << ") end}";
                 }
@@ -321,7 +307,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
                 for (const auto& a : s.animations) {
                     lua << "  do local a = __get_anim(" << luaQuote(a.animation) << "); __sync_slot(" << luaQuote(c.id)
                         << ", a, __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << "), "
-                        << (controllerPriority(c.id) + a.priority) << ", "
+                        << kUniformSlotPriority << ", "
                         << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false") << ") end\n";
                 }
             };
