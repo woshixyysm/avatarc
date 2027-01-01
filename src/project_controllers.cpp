@@ -176,6 +176,64 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                 existingCtrlIds.insert("player.swing_items");
             }
         }
+        // YSM built-in hold_mainhand / hold_offhand controllers (PlayerControllerCollection + ConditionalHold):
+        // YSM always registers these in code even when absent from ysm.json animation_controllers. Without them,
+        // hold_mainhand:sword etc. never play outside attack tracks while pre_parallel scale=0 keeps custom weapons hidden.
+        // Priority comes from controller.cpp ("hold" -> 5000: above pre_parallel 1000, below swing 8000).
+        for (const auto& hSpec : {std::pair<const char*, const char*>{"mainhand", "hold_mainhand"}, {"offhand", "hold_offhand"}}) {
+            const std::string handKey = hSpec.first;
+            const std::string prefix = hSpec.second;
+            if (existingCtrlIds.count("player." + prefix)) continue;
+            struct HoldCand { std::string anim; std::string cond; int tier; };
+            std::vector<HoldCand> cands;
+            std::set<std::string> seenHold;
+            for (const auto& a : bbAnimations) {
+                if (!a.is_object() || !a.contains("name") || !a["name"].is_string()) continue;
+                std::string nm = a["name"].get<std::string>();
+                if (nm.size() <= prefix.size() || nm.rfind(prefix, 0) != 0 || referencedAnims.count(nm) || !seenHold.insert(nm).second) continue;
+                char sep = nm[prefix.size()];
+                if (sep != '$' && sep != '#' && sep != ':') continue;
+                std::string rest = nm.substr(prefix.size() + 1);
+                if (rest.empty() || (sep == ':' && rest == "none")) continue;
+                std::string pat;
+                int tier = 2;
+                if (sep == '$') {
+                    tier = 0;
+                    if (rest.find(':') == std::string::npos) rest = "minecraft:" + rest;
+                    pat = "$" + rest;
+                } else if (sep == '#') {
+                    tier = 1;
+                    pat = "#" + rest;
+                } else {
+                    tier = 2;
+                    pat = ":" + rest;
+                }
+                cands.push_back({nm, "ctrl.hold(" + luaQuote(handKey) + ", " + luaQuote(pat) + ")", tier});
+            }
+            // Official ConditionalHold precedence: exact item id ($) -> tag (#) -> inner classify / UseAnim (:).
+            std::stable_sort(cands.begin(), cands.end(), [](const HoldCand& x, const HoldCand& y) { return x.tier < y.tier; });
+            if (!cands.empty()) {
+                json stMap = json::object();
+                json defaultTr = json::array();
+                for (size_t i = 0; i < cands.size(); ++i) {
+                    defaultTr.push_back(json{{"hold_" + std::to_string(i), cands[i].cond}});
+                    json trs = json::array();
+                    // Higher-priority states preempt directly whenever their condition matches; lower-priority
+                    // states may only be entered when this state's own condition no longer matches. No default detours.
+                    for (size_t j = 0; j < cands.size(); ++j) {
+                        if (i == j) continue;
+                        std::string cond = (j < i) ? cands[j].cond : ("(" + cands[j].cond + " && !(" + cands[i].cond + "))");
+                        trs.push_back(json{{"hold_" + std::to_string(j), cond}});
+                    }
+                    trs.push_back(json{{"default", "!(" + cands[i].cond + ")"}});
+                    stMap["hold_" + std::to_string(i)] = {{"animations", json::array({cands[i].anim})},
+                        {"blend_transition", 0.1}, {"transitions", trs}};
+                }
+                stMap["default"] = {{"animations", json::array()}, {"blend_transition", 0.1}, {"transitions", defaultTr}};
+                synthCtrls["player." + prefix] = {{"initial_state", "default"}, {"states", stMap}};
+                existingCtrlIds.insert("player." + prefix);
+            }
+        }
         if (!synthCtrls.empty()) {
             auto added = AnimationController::fromJson({{"animation_controllers", synthCtrls}}, diags);
             for (auto& c : added) controllers.push_back(std::move(c));

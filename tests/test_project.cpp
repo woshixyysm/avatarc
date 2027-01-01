@@ -33,7 +33,9 @@ void testProject() {
       "swim_nested":{"loop":true,"bones":{"Root":{"rotation":[72.5,0,0]}}},
       "swim_stand":{"loop":true,"bones":{"root":{"rotation":[0,0,0]}}},
       "swim_with_pitch":{"loop":true,"bones":{"root":{"rotation":[72.5,0,0]},"body":{"rotation":["query.head_pitch",0,0]}}},
-      "swing:blade":{"animation_length":0.25,"timeline":{"0":["v.x=1;"]}}
+      "swing:blade":{"animation_length":0.25,"timeline":{"0":["v.x=1;"]}},
+      "hold_mainhand:sword":{"loop":true,"bones":{"Accessory":{"rotation":[10,0,0],"scale":[1,1,1]}}},
+      "hold_offhand:bow":{"loop":true,"bones":{"Accessory":{"rotation":[5,0,0],"scale":[1,1,1]}}}
     }})JSON").dump(2));
     writeFile(dir / "controller/parallel.controller.json", json::parse(R"({"animation_controllers":{"controller.test":{"initial_state":"idle","states":{"idle":{"animations":["idle"]},"move":{"animations":[{"idle":"q.ground_speed"}]}}}}})").dump(2));
     writeFile(dir / "textures/default.png", std::string("\x89PNG\r\n\x1a\n", 8) + std::string(32, '\0'));
@@ -88,6 +90,9 @@ void testProject() {
     CHECK(mainLua.find("__ysm_set_arm_parent_types") == std::string::npos);
     CHECK(mainLua.find("setRenderRightArm(nil)") != std::string::npos);
     CHECK(mainLua.find("__ysm_sync_fp_arm_pass") == std::string::npos);
+    CHECK(mainLua.find("player.hold_mainhand") != std::string::npos);
+    CHECK(mainLua.find("player.hold_offhand") != std::string::npos);
+    CHECK(mainLua.find("hold_mainhand:sword") != std::string::npos);
     // Default FP arm settings apply the universal lift=8 / scale=1.3 / static-lock recipe without per-model tuning.
     {
         ProjectOptions defOpts; defOpts.inputDir = dir; defOpts.outputDir = dir / "out_def";
@@ -111,7 +116,7 @@ void testProject() {
     CHECK(bb.dump().find("__ysm_second_order") != std::string::npos);
     CHECK(bb.dump().find("function() return") != std::string::npos);
     CHECK(bb["textures"].size() == 1);
-    CHECK(bb["animations"].size() == 7);
+    CHECK(bb["animations"].size() == 9);
     CHECK(bb["elements"].size() == 2);
     auto rootPitch = [&](const json& model, const std::string& animationName) {
         for (const auto& animation : model["animations"]) {

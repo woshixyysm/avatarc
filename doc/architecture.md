@@ -181,4 +181,5 @@ ctest --test-dir build --output-on-failure
 - **Controller 对象键顺序**：默认 `nlohmann::json` 对象按 key 字典序（`std::map`）迭代而非插入顺序。需严格 transition 优先级的请使用数组形式 `[{"s1": "..."}, {"s2": "..."}]`；多键 `transitions` 对象形式会给出 `controller.semantic` 提示警告。`initial_state` 缺失/找不到时的回退顺序显式固定为 `default` → `idle` → 字典序首键，并输出 Warning 明示实际选用的状态。README 原“保序对象”表述已更正。
 - **`to-bedrock` 外部贴图路径约束**：非 `data:` 内嵌的外部贴图路径（`source` 相对路径或 `relative_path`）默认统一限制在 `options.sourceDir` 内——拒绝绝对/盘符路径与 `..` 逃逸，并用 `isPathWithin`（组件级比较 + `weakly_canonical` 解析符号链接）拦截符号链接逃逸；违规产生 `to_bedrock.path` Error 使转换失败、不读取也不输出外部图片。确需引用外部贴图时，库侧显式设置 `BedrockExportOptions::allowExternalTextures = true` 或 CLI 传 `--allow-external-textures`。
 
+- 内置 `hold_mainhand`/`hold_offhand` 控制器合成：对齐 YSM `PlayerControllerCollection`（官方在代码里固定注册这两个控制器，不要求写入 `ysm.json` 的 `animation_controllers`）与 `ConditionalHold` 匹配优先级（精确物品 ID `$` > 标签 `#` > 内建分类/UseAnim `:`，跳过 `none`），仅在动画未被已有 JSON 控制器引用且模型不存在同名控制器时合成；`blend_transition=0.1`，状态转换严格按优先级分层避免直接跳变空窗，槽位优先级沿用 `controller.cpp` 预留的 `hold` = 5000（高于 `pre_parallel` 的 1000 从而稳定抬出被默认隐藏的自定义武器网格，低于 `swing` 的 8000 让位给攻击动作）。
 
