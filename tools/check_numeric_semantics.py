@@ -311,7 +311,35 @@ return 'INT_NORM_OK'
                               capture_output=True, text=True)
         if run4.returncode != 0 or 'INT_NORM_OK' not in run4.stdout:
             raise SystemExit(f'LuaJ random_integer/loop normalization test failed:\n{run4.stderr}\n{run4.stdout}')
-        print(f'NUMERIC_SEM_OK checks={checks} max_abs_err={max_err:.3e} die_roll=DIE_ROLL_OK molang_rt=MOLANG_RT_OK int_norm=INT_NORM_OK')
+        # Boolean lowering truth-table equivalence in real LuaJ (3750 cases across mixed &&/||/!/comparisons)
+        logic_specs = [
+            ('v.a && v.b || v.c', lambda a, b, c, d: ((bool(a) and bool(b)) or bool(c))),
+            ('!(v.a || v.b) && v.c', lambda a, b, c, d: ((not (bool(a) or bool(b))) and bool(c))),
+            ('v.a && (v.b || (v.c && !v.d))', lambda a, b, c, d: (bool(a) and (bool(b) or (bool(c) and (not bool(d)))))),
+            ('(v.a || v.b) && (v.c || !v.d)', lambda a, b, c, d: ((bool(a) or bool(b)) and (bool(c) or (not bool(d))))),
+            ('v.a > 0 && v.b <= 2 || v.c == 1', lambda a, b, c, d: (((a > 0) and (b <= 2)) or (c == 1))),
+            ('!v.a || !v.b && v.c', lambda a, b, c, d: ((not bool(a)) or ((not bool(b)) and bool(c)))),
+        ]
+        import itertools
+        literals = [0, 1, 2, -1, 0.5]
+        lparts = []
+        for i, (src, _) in enumerate(logic_specs):
+            lex = compile_expr(avatarc, src)
+            lparts.append(f'local function f{i}(a,b,c,d) local v = {{a=a, b=b, c=c, d=d}}; return ({lex}) end')
+        lparts.append('local fs = {' + ','.join(f'f{i}' for i in range(len(logic_specs))) + '}')
+        lparts.append('local g = {0, 1, 2, -1, 0.5}')
+        lparts.append('local out = {}')
+        lparts.append('for fi = 1, #fs do for i1=1,#g do for i2=1,#g do for i3=1,#g do for i4=1,#g do out[#out+1] = tostring(fs[fi](g[i1],g[i2],g[i3],g[i4])) end end end end end')
+        lparts.append('return table.concat(out, ",")')
+        lpath = work / 'logic_tt.lua'
+        lpath.write_text('\n'.join(lparts), encoding='utf-8')
+        rl = subprocess.run([args.java, '-cp', f'{work};{cp_jars}', 'LuaSemRunner', str(lpath)], capture_output=True, text=True)
+        if rl.returncode != 0:
+            raise SystemExit(f'LuaJ logic truth-table run failed:\n{rl.stderr}')
+        got_l = [float(x) for x in rl.stdout.strip().split(',')]
+        exp_l = [1.0 if ref(*vals) else 0.0 for _, ref in logic_specs for vals in itertools.product(literals, repeat=4)]
+        assert got_l == exp_l and len(got_l) == 3750, f'logic truth-table mismatch count={sum(1 for a, b in zip(got_l, exp_l) if a != b)}'
+        print(f'NUMERIC_SEM_OK checks={checks} max_abs_err={max_err:.3e} die_roll=DIE_ROLL_OK molang_rt=MOLANG_RT_OK int_norm=INT_NORM_OK logic_tt=3750_OK')
 
 
 if __name__ == '__main__':

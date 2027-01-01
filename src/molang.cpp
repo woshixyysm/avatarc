@@ -594,11 +594,44 @@ void SemanticAnalyzer::checkExpr(const ExprPtr& e, bool isAssignTarget, std::vec
 LuaGenerator::LuaGenerator(LuaGenOptions options) : options_(std::move(options)) {}
 std::string LuaGenerator::normalizeName(const std::string& raw) const { return raw; }
 
-std::string LuaGenerator::emitCondition(const ExprPtr& expr) {
-    // Lua: (x or 0) maps nil/false to 0 while keeping numeric values (including 0, which is
-    // truthy in Lua) intact. Comparing ~= 0 then yields Molang truthiness in O(size(expr))
-    // with a single evaluation of expr (never repeat expr for long && chains).
-    return "(((" + emit(expr) + ") or 0) ~= 0)";
+std::string LuaGenerator::emitCondition(const ExprPtr& e) {
+    // Produce a native Lua boolean expression for `if`/`while`/logical contexts. Recursing directly
+    // into sub-conditions avoids wrapping every &&/||/comparison operand in `and 1 or 0` + `~= 0` again,
+    // which used to cause quadratic string growth and repeated parenthesization. Each leaf is still
+    // evaluated exactly once via short-circuiting Lua `and`/`or`.
+    if (!e) return "false";
+    auto isLog = [](const ExprPtr& x, const char* op) {
+        return x && x->kind == ExprKind::Binary && x->text == op;
+    };
+    if (isLog(e, "&&") || isLog(e, "||")) {
+        const bool isAnd = (e->text == "&&");
+        const std::string joiner = isAnd ? " and " : " or ";
+        std::vector<std::string> terms;
+        std::function<void(const ExprPtr&)> collect = [&](const ExprPtr& n) {
+            if (isLog(n, isAnd ? "&&" : "||")) { collect(n->children[0]); collect(n->children[1]); }
+            else terms.push_back(emitCondition(n));
+        };
+        collect(e->children[0]);
+        collect(e->children[1]);
+        std::string out = "(";
+        for (std::size_t i = 0; i < terms.size(); ++i) { if (i) out += joiner; out += terms[i]; }
+        return out + ")";
+    }
+    if (e->kind == ExprKind::Unary && e->text == "!") return "(not " + emitCondition(e->children[0]) + ")";
+    if (e->kind == ExprKind::Binary && (e->text == "==" || e->text == "!=" || e->text == "<" ||
+                                      e->text == ">" || e->text == "<=" || e->text == ">=")) {
+        // Match value-context operand normalization exactly, but yield a Lua boolean directly.
+        const std::string& bop = e->text;
+        const int prec = luaPrecedence(bop);
+        const bool relational = (bop != "==" && bop != "!=");
+        std::string l = emit(e->children[0], prec);
+        std::string r = emit(e->children[1], prec + 1);
+        if (relational) { l = "(tonumber(" + l + ") or 0)"; r = "(tonumber(" + r + ") or 0)"; }
+        const std::string op = (bop == "!=") ? "~=" : bop;
+        return "(" + l + " " + op + " " + r + ")";
+    }
+    // Leaf: (v or 0) maps nil/false to 0 while keeping numbers intact; ~= 0 is Molang truthiness.
+    return "(((" + emit(e) + ") or 0) ~= 0)";
 }
 
 std::string LuaGenerator::generateExpression(const ExprPtr& expr) { return emit(expr); }
@@ -707,6 +740,17 @@ std::string LuaGenerator::emitStatements(const std::vector<StmtPtr>& stmts, bool
 
 std::string LuaGenerator::generateChunk(const Program& program) {
     return emitStatements(program.statements, false);
+}
+
+std::string LuaGenerator::generateCondition(const ExprPtr& expr) { return emitCondition(expr); }
+
+std::string LuaGenerator::generateProgramCondition(const Program& program) {
+    if (!program.statements.empty() && program.statements.size() == 1 && program.statements[0]->kind == StmtKind::Expr) {
+        const auto& e = program.statements[0]->rhs;
+        if (e->kind != ExprKind::Block && !(e->kind == ExprKind::Call && e->children[0]->kind == ExprKind::Identifier &&
+            (e->children[0]->text == "loop" || e->children[0]->text == "for_each"))) return emitCondition(e);
+    }
+    return "(((" + generateProgram(program) + ") or 0) ~= 0)";
 }
 
 std::string LuaGenerator::generateProgram(const Program& program) {
@@ -904,7 +948,7 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
         }
         case ExprKind::Unary: {
             std::string sub = emit(e->children[0], 6);
-            if (e->text == "!") return "((not " + emitCondition(e->children[0]) + ") and 1 or 0)";
+            if (e->text == "!") return "(" + emitCondition(e) + " and 1 or 0)";
             if (e->text == "-") return "(-(tonumber(" + sub + ") or 0))";
             return "(" + sub + ")"; // Lua 5.2 has no unary '+' operator
         }
@@ -927,8 +971,7 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
             }
             if (e->text == "->") return "(function() local __lhs = (" + emit(e->children[0]) + "); if type(__lhs) ~= \"number\" or __lhs == 0 then return 0 end; return (" + emit(e->children[1]) + ") or 0 end)()";
             int prec = luaPrecedence(e->text);
-            if (e->text == "&&") return "(((" + emitCondition(e->children[0]) + ") and (" + emitCondition(e->children[1]) + ")) and 1 or 0)";
-            if (e->text == "||") return "(((" + emitCondition(e->children[0]) + ") or (" + emitCondition(e->children[1]) + ")) and 1 or 0)";
+            if (e->text == "&&" || e->text == "||") return "(" + emitCondition(e) + " and 1 or 0)";
             std::string op = e->text == "**" ? "^" : (e->text == "!=" ? "~=" : e->text);
             bool relational = e->text == "<" || e->text == ">" || e->text == "<=" || e->text == ">=";
             std::string l = emit(e->children[0], prec);

@@ -18,6 +18,15 @@ Note on `project.cpp` layout: the monolithic `project.cpp` has been split into `
 
 Note on generated Lua license headers: emitted Lua is standalone user output and intentionally has no AGPL banner; see [licensing.md](licensing.md).
 
+### Generated glue and code-quality contract
+
+Generated Lua targets deterministic Figura APIs rather than defensive-per-access scripting:
+- **Direct verified API calls in glue:** `FiguraModelPart` getters/setters (`getParentType`, `setParentType`, `getName`, `getChildren`, `getPos`, `getOffsetRot`, `getTrueRot`, `getPositionMatrix`, `setMatrix`, etc.) and `Animation` methods are called directly without per-access `pcall` closures. `pcall` is reserved for real boundaries (particle spawn signature fallback and optional action-wheel setup). Model helpers query native entity methods (`getHeldItem`, `getPose()`, `getVehicle()`, `riptideSpinning()`), never non-existent stack/pose helpers.
+- **No per-frame hierarchy churn:** arm `ParentType` switching runs only on the first-person/third-person edge and writes only when the target type differs; head/arm setup runs at load and `entity_init`, not per frame; vanilla visibility is applied on lifecycle events rather than per-render `pcall` loops.
+- **Per-tick item memoization:** slot item stacks are fetched once per slot per tick (`getHeldItem`/`getItem`) and `__ysm_ctrl_item` pattern-match results are memoized for that tick, with caches invalidated once per `events.tick` before controllers run.
+- **Molang boolean lowering:** `emitCondition` emits native Lua boolean expressions (flattened `and`/`or` chains, direct comparisons) for `if` conditions and controller transitions, and wraps `and 1 or 0` only once when a numeric `0`/`1` value is required — eliminating nested `(… and 1 or 0) or 0 ~= 0` expansion while evaluating each term once. `query.is_first_person` maps directly to `renderer:isFirstPerson()`.
+- **Compact controller state machines:** slot weight expressions compile once into `(t, delta)` closures shared by enter and tick (stored in `__slots` and applied by `__apply_slots`); state switching and ticking dispatch via direct table lookups on `__enter_fn`/`__tick_fn` instead of emitted O(states) `if` chains. Write-only tables (`__state_anim_names`, `__slot_n`, `__state_script_states`) and dead loops (`__tick_fading`) are not emitted. The short-name `mapped` table is built once outside `__get_anim`. The `__vis` table is intentionally retained: it is the per-hop visited set preventing multi-hop state cycles in one tick.
+
 ---
 
 ## Detailed implementation notes (from original README, kept verbatim)

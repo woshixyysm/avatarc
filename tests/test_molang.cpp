@@ -246,6 +246,15 @@ void testReview6Boundaries() {
     auto asg = compileMolang("v.a.b = 1 + 2;", {}, {}, MolangOutputMode::StatementBlock);
     CHECK(asg.ok() && asg.lua.find("do (function()") != std::string::npos && asg.lua.find("end;") != std::string::npos);
     {
+        auto lg = compileMolang("(v.a || v.b) && (v.c || !(v.d && v.e))");
+        CHECK(lg.ok());
+        const std::string marker = "and 1 or 0";
+        auto firstM = lg.lua.find(marker);
+        CHECK(firstM != std::string::npos && lg.lua.find(marker, firstM + marker.size()) == std::string::npos);
+        auto fpq = compileMolang("query.is_first_person");
+        CHECK(fpq.ok() && fpq.lua.find("renderer:isFirstPerson()") != std::string::npos && fpq.lua.find("__ysm_first_person") == std::string::npos);
+    }
+    {
         json root = json::parse(R"({"animation_controllers":{"player.t":{"initial_state":"s0","states":{"s0":{"animations":"a","blend_transition":-5},"s1":{"animations":"a","blend_transition":0}}}}})");
         std::vector<Diagnostic> ds;
         auto ctrls = AnimationController::fromJson(root, ds);

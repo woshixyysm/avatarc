@@ -27,7 +27,7 @@ const std::map<std::string, std::string>& simpleQueries() {
         {"is_in_water_or_rain", boolNum("player:isInWater()")},
         {"is_eating", boolNum("player:isUsingItem()")},
         {"is_using_item", boolNum("player:isUsingItem()")},
-        {"is_first_person", "(__ysm_first_person or 0)"},
+        {"is_first_person", "((renderer and renderer:isFirstPerson()) and 1 or 0)"},
         {"is_underwater", boolNum("player:isUnderwater()")},
         {"is_in_lava", boolNum("player:isInLava()")},
         {"is_on_fire", boolNum("player:isOnFire()")},

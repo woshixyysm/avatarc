@@ -148,6 +148,8 @@ public:
     explicit LuaGenerator(LuaGenOptions options = {});
     std::string generateExpression(const ExprPtr& expr);
     std::string generateProgram(const Program& program);
+    std::string generateCondition(const ExprPtr& expr);
+    std::string generateProgramCondition(const Program& program);
     std::string generateChunk(const Program& program);
 private:
     LuaGenOptions options_;

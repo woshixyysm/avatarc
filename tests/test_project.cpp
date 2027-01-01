@@ -58,9 +58,12 @@ void testProject() {
     CHECK(mainLua.find("type(os.clock) == 'function'") != std::string::npos);
     CHECK(mainLua.find("function __ysm_physics_step()") != std::string::npos);
     CHECK(mainLua.find("__ysm_physics_step()") != std::string::npos);
-    CHECK(mainLua.find("function events.entity_init()\n  __ysm_filter_frame = __ysm_filter_frame + 1") != std::string::npos);
-    CHECK(mainLua.find("function events.tick()\n  __ysm_filter_frame = __ysm_filter_frame + 1") != std::string::npos);
-    CHECK(mainLua.find("function events.render(delta, context, matrix)\n  __ysm_filter_frame = __ysm_filter_frame + 1") != std::string::npos);
+    CHECK(mainLua.find("__ysm_filter_frame") == std::string::npos);
+    CHECK(mainLua.find("getMainHandStack") == std::string::npos);
+    CHECK(mainLua.find("local __ysm_lift_attached = false\nlocal __ysm_lift_attached") == std::string::npos);
+    CHECK(mainLua.find("function events.entity_init()\n") != std::string::npos);
+    CHECK(mainLua.find("function events.tick()\n  __update_ctrl_state()") != std::string::npos);
+    CHECK(mainLua.find("function events.render(delta, context, matrix)\n  __ysm_physics_step()") != std::string::npos);
     CHECK(mainLua.find("vanilla_model.PLAYER:setVisible(false);") != std::string::npos);
     CHECK(mainLua.find("vanilla_model.CAPE:setVisible(false);") == std::string::npos);
     CHECK(mainLua.find("__ysm_reset_parent_types") != std::string::npos);

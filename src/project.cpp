@@ -214,93 +214,81 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     }
     avatarLua += std::string("_G.__ysm_first_person_arm_no_anim = ") + (options.firstPersonArmNoAnim ? "true\n" : "false\n");
     avatarLua += std::string("_G.__ysm_first_person_walk_arms = ") + (options.firstPersonWalkArms ? "true\n" : "false\n");
-    avatarLua += R"LUA(function __ysm_reset_parent_types(part)
+    // Direct calls on verified FiguraModelPart/Animation APIs: deterministic methods are NOT wrapped in pcall.
+    avatarLua += R"LUA(-- Model hierarchy setup: ParentType normalization, head pitch clamp, and FP arm offset hooks.
+function __ysm_reset_parent_types(part)
   if part == nil then return end
-  local okPt, pt = pcall(function() return part:getParentType() end)
-  local okN, nm = pcall(function() return part:getName() end)
-  if okPt and pt and pt ~= 'None' and pt ~= 'Model' then
-    -- Only Head keeps its vanilla ParentType (needed for vanilla head look). Arms must NOT keep LeftArm/RightArm:
-    -- Figura's matrix-only pass (which builds RightItemPivot/LeftItemPivot matrices for held items) runs
-    -- applyVanillaTransforms WITHOUT preRender, so vanilla arm walk/swing/item pose would still drive the held
-    -- sword/item even when preRender cleared it for the visible model. Item pivots keep their own parent types.
+  local pt = part:getParentType()
+  local nm = part:getName()
+  if pt and pt ~= 'None' and pt ~= 'Model' then
+    -- Head keeps vanilla look; item pivots keep matrix hooks. Arm subtrees use Model outside FP to avoid double vanilla pose.
     local keepRoot = (pt == 'Head') and (nm == pt)
     local keepPivot = (pt == 'RightItemPivot' or pt == 'LeftItemPivot')
     local keepArm = (pt == 'LeftArm' or pt == 'RightArm')
-    if not keepRoot and not keepPivot and not keepArm then
-      pcall(function() part:setParentType('Model') end)
-    end
+    if not keepRoot and not keepPivot and not keepArm then part:setParentType('Model') end
   end
-  local ok, ch = pcall(function() return part:getChildren() end)
-  if ok and type(ch) == 'table' then for _, c in pairs(ch) do __ysm_reset_parent_types(c) end end
+  local ch = part:getChildren()
+  if type(ch) == 'table' then for _, c in pairs(ch) do __ysm_reset_parent_types(c) end end
 end
-local __ysm_arm_bp = {}
 local __ysm_head_bp = {}
 function __ysm_setup_head_limit()
   local root = models and (models.main or models[_G.__ysm_model_name])
-  -- Keep Head's vanilla ParentType; no first-person arm overrides here.
+  if not root then return end
   local function walk(p)
     if p == nil then return nil end
-    if p.getName and p:getName() == 'Head' and p.getOffsetRot and p.setOffsetRot and p.setPreRender then return p end
-    local ok, ch = pcall(function() return p:getChildren() end)
-    if ok and type(ch) == 'table' then for _, c in pairs(ch) do local r = walk(c); if r then return r end end end
+    if p:getName() == 'Head' then return p end
+    local ch = p:getChildren()
+    if type(ch) == 'table' then for _, c in pairs(ch) do local r = walk(c); if r then return r end end end
     return nil
   end
-  local ok, head = pcall(function() return walk(models and (models.main or models[_G.__ysm_model_name])) end)
-  if ok and head then
-    if not __ysm_head_bp[head] then
-      local okP, hbp = pcall(function() return head:getPos() end)
-      if okP and hbp then __ysm_head_bp[head] = {x = hbp.x or 0, y = hbp.y or 0, z = hbp.z or 0} end
-    end
+  local head = walk(root)
+  if head then
+    if not __ysm_head_bp[head] then local hp = head:getPos(); __ysm_head_bp[head] = {x = (hp and hp.x) or 0, y = (hp and hp.y) or 0, z = (hp and hp.z) or 0} end
     local hbp = __ysm_head_bp[head]
-    pcall(function()
-      head:setPreRender(function(delta, renderMode, part)
-        pcall(function()
-          local v = part:getOffsetRot()
-          if v then
-            local cx = v.x or 0
-            if part.getTrueRot then
-              local tr = part:getTrueRot()
-              local tx = (tr and tr.x) or cx
-              local want = tx
-              if want > 45 then want = 45 elseif want < -45 then want = -45 end
-              cx = cx + (want - tx)
-            else
-              if cx > 45 then cx = 45 elseif cx < -45 then cx = -45 end
-            end
-            part:setOffsetRot(cx, v.y or 0, v.z or 0)
-          end
-          local op = part.getOffsetPivot and part:getOffsetPivot() or nil
-          if op and hbp and part.setPos then part:setPos(hbp.x - (op.x or 0), hbp.y - (op.y or 0), hbp.z - (op.z or 0)) end
-        end)
-      end)
+    head:setPreRender(function()
+      local v = head:getOffsetRot()
+      local tr = head:getTrueRot()
+      local cx = (v and v.x) or 0
+      local trueX = (tr and tr.x) or cx
+      local wantX = math.max(-45, math.min(45, trueX))
+      local cy = (v and v.y) or 0
+      local cz = (v and v.z) or 0
+      head:setOffsetRot(cx + (wantX - trueX), cy, cz)
+      local op = head:getOffsetPivot()
+      if op then head:setPos(hbp.x - (op.x or 0), hbp.y - (op.y or 0), hbp.z - (op.z or 0)) end
     end)
   end
 end
-__ysm_reset_parent_types(models and (models.main or models[_G and _G.__ysm_model_name]))
+__ysm_reset_parent_types(models and (models.main or models[_G.__ysm_model_name]))
 __ysm_setup_head_limit()
--- Optional pure parent-space vertical/depth lift in first person only (no ParentType or rotation changes).
+
 local __ysm_lift_attached = false
-local __ysm_lift_attached = false
+local __ysm_arm_pt_roots = {}
+local function __ysm_collect_arms(p)
+  if not p then return end
+  local nm = p:getName()
+  if (nm == 'LeftArm' or nm == 'RightArm') and not __ysm_arm_pt_roots[nm] then __ysm_arm_pt_roots[nm] = p end
+  local ch = p:getChildren()
+  if type(ch) == 'table' then for _, c in pairs(ch) do __ysm_collect_arms(c) end end
+end
+
 local function __ysm_setup_arm_lift()
   if __ysm_lift_attached then return end
-  local root = models and (models.main or models[_G and _G.__ysm_model_name])
+  local root = models and (models.main or models[_G.__ysm_model_name])
   if not root then return end
   local foundAny = false
-  local function collectSubtree(p, out)
-    if not p then return end
-    out[#out + 1] = p
-    local ok, ch = pcall(function() return p:getChildren() end)
-    if ok and type(ch) == 'table' then for _, c in pairs(ch) do collectSubtree(c, out) end end
+  local function collectSubtree(part, out)
+    out[#out + 1] = part
+    local ch = part:getChildren()
+    if type(ch) == 'table' then for _, c in pairs(ch) do collectSubtree(c, out) end end
   end
   local function snapBases(list)
     local baseOR, basePos, baseOS = {}, {}, {}
     for _, bp in ipairs(list) do
-      local okO, o = pcall(function() return bp:getOffsetRot() end)
-      baseOR[bp] = (okO and o) and {x = o.x or 0, y = o.y or 0, z = o.z or 0} or {x = 0, y = 0, z = 0}
-      local okP, pv = pcall(function() return bp:getPos() end)
-      basePos[bp] = (okP and pv) and {x = pv.x or 0, y = pv.y or 0, z = pv.z or 0} or {x = 0, y = 0, z = 0}
-      local okS, sv = pcall(function() return bp:getOffsetScale() end)
-      baseOS[bp] = (okS and sv) and {x = sv.x or 1, y = sv.y or 1, z = sv.z or 1} or {x = 1, y = 1, z = 1}
+      local o = bp:getOffsetRot(); local pv = bp:getPos(); local sv = bp:getOffsetScale()
+      baseOR[bp] = {x = (o and o.x) or 0, y = (o and o.y) or 0, z = (o and o.z) or 0}
+      basePos[bp] = {x = (pv and pv.x) or 0, y = (pv and pv.y) or 0, z = (pv and pv.z) or 0}
+      baseOS[bp] = {x = (sv and sv.x) or 1, y = (sv and sv.y) or 1, z = (sv and sv.z) or 1}
     end
     return baseOR, basePos, baseOS
   end
@@ -316,171 +304,135 @@ local function __ysm_setup_arm_lift()
     end
   end
   local function restoreBone(bp, bpos, bor, bos)
-    pcall(function() bp:setPos(bpos.x, bpos.y, bpos.z) end)
-    pcall(function() bp:setOffsetRot(bor.x, bor.y, bor.z) end)
-    pcall(function() bp:setOffsetScale(bos.x, bos.y, bos.z) end)
+    bp:setPos(bpos.x, bpos.y, bpos.z)
+    bp:setOffsetRot(bor.x, bor.y, bor.z)
+    bp:setOffsetScale(bos.x, bos.y, bos.z)
   end
   local ancShared = {}
-  local function walk(p)
-    if not p then return end
-    local okN, nm = pcall(function() return p:getName() end)
-    if okN and (nm == 'LeftArm' or nm == 'RightArm') and p.setPreRender and p.setMatrix and p.getPos then
+  local function walk(part)
+    local nm = part:getName()
+    if nm == 'LeftArm' or nm == 'RightArm' then
       foundAny = true
       local subParts = {}
-      collectSubtree(p, subParts)
-      -- Strict ancestors above p, from root-most down to direct parent of p
+      collectSubtree(part, subParts)
       local ancChain = {}
-      local cur = p
+      local cur = part
       for _ = 1, 24 do
-        local okPa, par = pcall(function() return cur:getParent() end)
-        if not (okPa and par) then break end
+        local par = cur:getParent()
+        if not par then break end
         ancChain[#ancChain + 1] = par
         cur = par
       end
       local ancOnly = {}
       for i = #ancChain, 1, -1 do ancOnly[#ancOnly + 1] = ancChain[i] end
-      local topPart = ancOnly[1] or p
+      local topPart = ancOnly[1] or part
       if #ancOnly > 0 then
         local entry = ancShared[topPart]
         if not entry then
           entry = { bones = {}, seen = {}, ancOR = nil, ancPos = nil, ancOS = nil }
           ancShared[topPart] = entry
-          topPart:setPreRender(function(delta, renderMode, part)
-            local noAnim = _G.__ysm_first_person_arm_no_anim and true or false
-            local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
-            local fp = (okCam and camFp) and true or false
+          topPart:setPreRender(function()
+            local fp = renderer and renderer:isFirstPerson()
             if not fp then
               for _, bp in ipairs(entry.bones) do restoreBone(bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp]) end
-              return
-            end
-            if noAnim then
-              for _, bp in ipairs(entry.bones) do
-                pcall(cleanBone, bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp])
-              end
+            elseif _G.__ysm_first_person_arm_no_anim then
+              for _, bp in ipairs(entry.bones) do cleanBone(bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp]) end
             end
           end)
         end
         for _, bp in ipairs(ancOnly) do
           if not entry.seen[bp] then entry.seen[bp] = true; entry.bones[#entry.bones + 1] = bp end
         end
-        local aor, apos, aos = snapBases(entry.bones)
-        entry.ancOR, entry.ancPos, entry.ancOS = aor, apos, aos
+        entry.ancOR, entry.ancPos, entry.ancOS = snapBases(entry.bones)
       end
       local baseOR, basePos, baseOS = snapBases(subParts)
       local directKids = {}
-      local okKids, kids = pcall(function() return p:getChildren() end)
-      if okKids and type(kids) == 'table' then for _, ch in pairs(kids) do directKids[#directKids + 1] = ch end end
-      pcall(function()
-        p:setPreRender(function(delta, renderMode, part)
-          local lift = tonumber(_G.__ysm_first_person_arm_lift) or 0
-          local fwd = tonumber(_G.__ysm_first_person_arm_z) or 0
-          local sc = tonumber(_G.__ysm_first_person_arm_scale) or 1
-          local noAnim = _G.__ysm_first_person_arm_no_anim and true or false
-          local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
-          local fp = (okCam and camFp) and true or false
-          if not fp then
-            for _, bp in ipairs(subParts) do restoreBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
-            return
+      local kids = part:getChildren()
+      if type(kids) == 'table' then for _, ch in pairs(kids) do directKids[#directKids + 1] = ch end end
+      -- Pre-build identity template once per arm; cache translation matrix T by (lift, fwd).
+      -- Matrix algebra: (m*S)*T == m*(S*T); one copy() per child per frame instead of four.
+      local T0 = part:getPositionMatrix():copy():reset()
+      local cachedT, tLift, tFwd = nil, nil, nil
+      part:setPreRender(function()
+        local lift = tonumber(_G.__ysm_first_person_arm_lift) or 0
+        local fwd = tonumber(_G.__ysm_first_person_arm_z) or 0
+        local sc = tonumber(_G.__ysm_first_person_arm_scale) or 1
+        local fp = renderer and renderer:isFirstPerson()
+        if not fp then
+          for _, bp in ipairs(subParts) do restoreBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
+          return
+        end
+        if _G.__ysm_first_person_arm_no_anim then
+          for _, bp in ipairs(subParts) do cleanBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
+        end
+        if lift ~= 0 or fwd ~= 0 or sc ~= 1 then
+          if not cachedT or tLift ~= lift or tFwd ~= fwd then
+            tLift, tFwd = lift, fwd
+            cachedT = T0:copy():translate(0, -lift, fwd)
           end
-          if noAnim then
-            for _, bp in ipairs(subParts) do
-              pcall(cleanBone, bp, basePos[bp], baseOR[bp], baseOS[bp])
-            end
+          for _, ch in ipairs(directKids) do
+            local a = ch:getPositionMatrix():copy():scale(sc, sc, sc):multiply(cachedT)
+            ch:setMatrix(a)
           end
-          if lift ~= 0 or fwd ~= 0 or sc ~= 1 then
-            pcall(function()
-              for _, ch in ipairs(directKids) do
-                pcall(function()
-                  ch:setPos(ch:getPos())
-                  local m = ch:getPositionMatrix()
-                  if m then
-                    local T = m:copy():reset()
-                    T:translate(0, -lift, fwd)
-                    local S = m:copy():reset()
-                    S:scale(sc, sc, sc)
-                    local g = S:copy():multiply(T)
-                    local a = m:copy():multiply(g)
-                    ch:setMatrix(a)
-                  end
-                end)
-              end
-            end)
-          end
-        end)
+        end
       end)
     end
-    local ok, ch = pcall(function() return p:getChildren() end)
-    if ok and type(ch) == 'table' then for _, c in pairs(ch) do walk(c) end end
+    local ch = part:getChildren()
+    if type(ch) == 'table' then for _, c in pairs(ch) do walk(c) end end
   end
-  pcall(function() walk(root) end)
+  walk(root)
+  __ysm_collect_arms(root)
   if foundAny then __ysm_lift_attached = true end
 end
-pcall(__ysm_setup_arm_lift)
--- Keep LeftArm/RightArm ParentType only in first person; third person uses plain Model bones (no vanilla offsetRot/pivot double-apply).
-local __ysm_arm_pt_roots = nil
+__ysm_setup_arm_lift()
+
+-- Switch arm ParentType only on FP/TP mode transitions (edge-triggered, never per-frame churn).
 local __ysm_arm_pt_last_fp = nil
 function events.world_render(delta)
-  local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
-  local fp = (okCam and camFp) and true or false
-  if not __ysm_arm_pt_roots then
-    __ysm_arm_pt_roots = {}
-    local root = models and (models.main or models[_G and _G.__ysm_model_name])
-    local function w(p)
-      if not p or (__ysm_arm_pt_roots.LeftArm and __ysm_arm_pt_roots.RightArm) then return end
-      local okN, nm = pcall(function() return p:getName() end)
-      if okN and (nm == 'LeftArm' or nm == 'RightArm') and not __ysm_arm_pt_roots[nm] then __ysm_arm_pt_roots[nm] = p end
-      local okC, ch = pcall(function() return p:getChildren() end)
-      if okC and type(ch) == 'table' then for _, c in pairs(ch) do w(c) end end
-    end
-    pcall(function() w(root) end)
-  end
+  local fp = (renderer and renderer:isFirstPerson()) and true or false
   if __ysm_arm_pt_last_fp ~= fp then
     __ysm_arm_pt_last_fp = fp
     for nm, p in pairs(__ysm_arm_pt_roots) do
-      if p and p.setParentType then pcall(function() p:setParentType(fp and nm or 'Model') end) end
+      local want = fp and nm or 'Model'
+      if p:getParentType() ~= want then p:setParentType(want) end
     end
   end
 end
 )LUA";
     avatarLua += "_G.v = _G.v or {}; v = _G.v; local v = _G.v\n";
     avatarLua += "_G.__ysm = _G.__ysm or { time = 0 }\n";
-    avatarLua += "_G.__ysm_query = _G.__ysm_query or {}\n";
-    avatarLua += "_G.__ysm_first_person = _G.__ysm_first_person or 0\n";
     avatarLua += "_G.__ysm_ctrl = _G.__ysm_ctrl or {}; if _G.__ysm_ctrl.parcool_state == nil then _G.__ysm_ctrl.parcool_state = '' end\n";
     avatarLua += "_G.__ysm_ysm_state = _G.__ysm_ysm_state or {}\n";
     avatarLua += "_G.__ysm_model_name = " + luaQuote(options.modelName) + "\n";
-    avatarLua += R"LUA(-- Compatibility helpers (plain math and Figura state queries, no Molang interpreter).
+    avatarLua += R"LUA(-- Compatibility helpers (plain math and verified Figura state queries, no Molang interpreter).
 local function __num(v, d) return type(v) == 'number' and v or d end
 function __ysm_head_yaw()
   if not (player and player:isLoaded()) then return 0 end
-  local ok, r = pcall(function() return player:getRot(_G.delta or 1) end)
-  if not ok or not r then return 0 end
-  local ok2, by = pcall(function() return player:getBodyYaw(_G.delta or 1) end)
-  if not ok2 or by == nil then by = r.y or 0 end
+  local dlt = _G.delta or 1
+  local r = player:getRot(dlt)
+  local by = player:getBodyYaw(dlt)
+  if not r then return 0 end
+  if by == nil then by = r.y or 0 end
   local d = ((r.y or 0) - by + 180) % 360 - 180
   if d > 85 then d = 85 elseif d < -85 then d = -85 end
   return -d
 end
 function __ysm_bone_vec(kind, name)
-  local root = models[_G.__ysm_model_name]
+  local root = models and models[_G.__ysm_model_name]
   local part = root and root[name]
-  local ok, v = false, nil
-  if part then
-    if kind == 'rot' then ok, v = pcall(function() return part:getRot() end)
-    elseif kind == 'pivot' then ok, v = pcall(function() return part:getPivot() end)
-    elseif kind == 'scale' then ok, v = pcall(function() return part:getScale() end)
-    else ok, v = pcall(function() return part:getPos() end) end
-  end
-  if ok and v then return {x = __num(v.x, 0), y = __num(v.y, 0), z = __num(v.z, 0)} end
+  if not part then return {x = 0, y = 0, z = 0} end
+  local v
+  if kind == 'rot' then v = part:getRot()
+  elseif kind == 'pivot' then v = part:getPivot()
+  elseif kind == 'scale' then v = part:getScale()
+  else v = part:getPos() end
+  if v then return {x = __num(v.x, 0), y = __num(v.y, 0), z = __num(v.z, 0)} end
   return {x = 0, y = 0, z = 0}
 end
 local __filters = {}
-local __ysm_filter_frame = 0
 local __phys_last_clock = nil
--- Mirrors YSM's PhysicsManager + FirstOrder/SecondOrder: getters ONLY set args and read the last
--- simulated value; integration happens ONCE per render frame for every registered filter. Without
--- this, dozens of hair/eye keyframes calling the same key integrated the spring dozens of times per
--- frame (with a 1/60s fallback dt), running the spring 20-40x too fast and making hair fly wildly.
+-- Springs integrate ONCE per render frame for all registered filters; keyframe getters only update
+-- inputs and read the latest simulated value (so multiple keyframes sharing a key never over-integrate).
 local function __advance_filter(s, dt)
   if s.kind == 1 then
     local r = math.max(0.001, tonumber(s.b) or 1)
@@ -535,10 +487,7 @@ function __ysm_second_order(key, input, frequency, coefficient, response)
   return s.value or 0
 end
 function __ysm_smooth_time()
-  -- Real wall-clock seconds (LuaJ os.clock() = (currentTimeMillis()-t0)/1000, millisecond resolution).
-  -- NEVER add artificial +0.001 increments on repeated reads within the same millisecond: thousands of
-  -- keyframe queries per frame would push this clock hundreds of times faster than real time and make
-  -- sin(query.anim_time*...) / sin(query.life_time*...) tail & hair sway run way too fast.
+  -- LuaJ's OsLib.clock() is wall-clock seconds: (System.currentTimeMillis() - t0) / 1000.0 (verified in LuaJ bytecode).
   if os ~= nil and type(os.clock) == 'function' then return os.clock() end
   return (_G.__ysm and _G.__ysm.time) or 0
 end
@@ -564,7 +513,6 @@ local function __pgrad(h, x, y, z)
 end
 local function __perm(i) return __permut[(i % 256) + 1] end
 function __ysm_perlin_noise(seed, x, y, z)
-  -- Smooth classic Perlin 3D noise (not a white-noise sin hash, which made hair/tail physics jitter every frame).
   local s = math.floor(tonumber(seed) or 0)
   local fx = (tonumber(x) or 0) + (s % 256) * 0.61803398875
   local fy = (tonumber(y) or 0) + (math.floor(s / 256) % 256) * 0.75487766624
@@ -578,17 +526,14 @@ function __ysm_perlin_noise(seed, x, y, z)
     __plerp(v, __plerp(u, __pgrad(__perm(AA), fx, fy, fz), __pgrad(__perm(BA), fx - 1, fy, fz)),
                __plerp(u, __pgrad(__perm(AB), fx, fy - 1, fz), __pgrad(__perm(BB), fx - 1, fy - 1, fz))),
     __plerp(v, __plerp(u, __pgrad(__perm(AA + 1), fx, fy, fz - 1), __pgrad(__perm(BA + 1), fx - 1, fy, fz - 1)),
-               __plerp(u, __pgrad(__perm(AB + 1), fx, fy - 1, fz - 1), __pgrad(__perm(BB + 1), fx - 1, fy - 1, fz - 1))))
+               __plerp(u, __pgrad(__perm(AB + 1), fx, fy - 1, fz), __pgrad(__perm(BB + 1), fx - 1, fy, fz - 1))))
 end
 local function __slot_index(slot)
   if type(slot) == 'number' then return math.floor(slot) end
   local s = tostring(slot or 'mainhand')
   return ({mainhand=1, offhand=2, feet=3, legs=4, chest=5, head=6})[s] or 1
 end
-local function __item_cat_match(stack, cat)
-  local id = (stack and stack.id) and tostring(stack.id) or ''
-  if id == '' or id == 'minecraft:air' then return 0 end
-  local path = id:match(':(.+)') or id
+local function __item_cat_match_id(path, cat)
   if path == cat then return 1 end
   local suf = '_' .. cat
   if #path > #suf and path:sub(-#suf) == suf then return 1 end
@@ -597,18 +542,15 @@ local function __item_cat_match(stack, cat)
   return 0
 end
 local function __item_matches(stack, pat)
-  if pat == nil or tostring(pat) == '' then
-    local iid = (stack and stack.id) and tostring(stack.id) or ''
-    return (iid ~= '' and iid ~= 'minecraft:air') and 1 or 0
-  end
-  local p = tostring(pat)
-  if p == '' then return 0 end
   local id = (stack and stack.id) and tostring(stack.id) or ''
-  if p == 'empty' or p == ':empty' then return (id == '' or id == 'minecraft:air') and 1 or 0 end
-  if id == '' or id == 'minecraft:air' then return 0 end
+  local empty = (id == '' or id == 'minecraft:air')
+  if pat == nil or tostring(pat) == '' then return empty and 0 or 1 end
+  local p = tostring(pat)
+  if p == 'empty' or p == ':empty' then return empty and 1 or 0 end
+  if empty then return 0 end
   if p:sub(1,1) == '$' then return id == p:sub(2) and 1 or 0 end
-  if p:sub(1,1) == ':' then return __item_cat_match(stack, p:sub(2)) end
-  if p:sub(1,1) == '#' then local tag = p:gsub('^#', ''):gsub('^.*:', ''); if tag:sub(-1) == 's' then tag = tag:sub(1, -2) end; return __item_cat_match(stack, tag) end
+  if p:sub(1,1) == ':' then return __item_cat_match_id(id:match(':(.+)') or id, p:sub(2)) end
+  if p:sub(1,1) == '#' then local tag = p:gsub('^#', ''):gsub('^.*:', ''); if tag:sub(-1) == 's' then tag = tag:sub(1, -2) end; return __item_cat_match_id(id:match(':(.+)') or id, tag) end
   if p:find(':') == nil then p = 'minecraft:' .. p end
   return id == p and 1 or 0
 end
@@ -617,8 +559,8 @@ function _G.__ysm_particle(...)
   local id = a[1] and tostring(a[1]) or ''
   if id == '' then return 0 end
   if not (player and player:isLoaded()) then return 0 end
-  local okP, pp = pcall(function() return player:getPos() end)
-  if not okP or not pp then return 0 end
+  local pp = player:getPos()
+  if not pp then return 0 end
   local ox, oy, oz = tonumber(a[2]) or 0, tonumber(a[3]) or 0, tonumber(a[4]) or 0
   local dx, dy, dz = tonumber(a[5]) or 0, tonumber(a[6]) or 0, tonumber(a[7]) or 0
   local spd = tonumber(a[8]) or 0.05
@@ -636,33 +578,50 @@ function _G.__ysm_particle(...)
   end
   return 1
 end
+-- Fetch slot stack once per tick (cached via _G.__ysm._sc cleared at start of each controller tick).
+-- Native Figura API: getHeldItem(false/true) and getItem(1..6); stacks fetched once per slot per tick.
+local function __ysm_slot_stack(kind, s)
+  local Y = _G.__ysm
+  Y._sc = Y._sc or {}
+  local ckey = (kind == 'use' and 'u:' or 'h:') .. s
+  local cached = Y._sc[ckey]
+  if cached ~= nil then return cached or nil end
+  local stack = nil
+  if kind == 'use' then
+    if not player:isUsingItem() then stack = false; Y._sc[ckey] = false; return nil end
+    stack = player:getActiveItem()
+    if (not stack or stack.id == nil or stack.id == 'minecraft:air') and s == 'offhand' then stack = player:getHeldItem(true) end
+  elseif s == 'mainhand' then
+    stack = player:getHeldItem(false)
+  elseif s == 'offhand' then
+    stack = player:getHeldItem(true)
+  else
+    stack = player:getItem(__slot_index(s))
+  end
+  Y._sc[ckey] = stack or false
+  return stack
+end
 function __ysm_ctrl_item(kind, slot, pattern)
   if not player:isLoaded() then return 0 end
+  kind = tostring(kind or 'hold')
   if kind == 'ride' then return 0 end
   local s = tostring(slot or 'mainhand')
-  local ok, stack
-  if kind == 'use' then
-    if not player:isUsingItem() then return 0 end
-    ok, stack = pcall(function() return player:getActiveItem() end)
-    if (not ok or not stack) and s == 'offhand' then ok, stack = pcall(function() return player:getOffhandStack() end) end
-    if (not ok or not stack) then ok, stack = pcall(function() return player:getMainHandStack() end) end
-  else
-    if s == 'mainhand' then ok, stack = pcall(function() return player:getMainHandStack() end)
-    elseif s == 'offhand' then ok, stack = pcall(function() return player:getOffhandStack() end)
-    else ok, stack = pcall(function() return player:getItem(__slot_index(s)) end) end
-    if not ok or not stack then ok, stack = pcall(function() return player:getItem(__slot_index(s)) end) end
-  end
-  if not ok then return 0 end
-  return __item_matches(stack, pattern)
+  local Y = _G.__ysm
+  Y._mc = Y._mc or {}
+  local mkey = kind .. '|' .. s .. '|' .. tostring(pattern or '')
+  local cached = Y._mc[mkey]
+  if cached ~= nil then return cached end
+  local res = __item_matches(__ysm_slot_stack(kind, s), pattern)
+  Y._mc[mkey] = res
+  return res
 end
 )LUA";
     avatarLua += R"LUA(function __ysm_update_ysm_state()
   local S = _G.__ysm_ysm_state or {}; _G.__ysm_ysm_state = S
   if not (player and player:isLoaded()) then return end
   local function slotNotEmpty(i)
-    local ok, st = pcall(function() return player:getItem(i) end)
-    if not ok or not st or st.id == nil then return 0 end
-    local id = tostring(st.id)
+    local st = player:getItem(i)
+    local id = (st and st.id) and tostring(st.id) or ''
     return (id ~= '' and id ~= 'minecraft:air') and 1 or 0
   end
   S.has_mainhand = slotNotEmpty(1)
@@ -671,51 +630,42 @@ end
   S.has_leggings = slotNotEmpty(4)
   S.has_chest_plate = slotNotEmpty(5)
   S.has_helmet = slotNotEmpty(6)
-  local function safeCall(name)
-    local ok, res = pcall(function()
-      local f = player[name]
-      if type(f) ~= 'function' then return nil end
-      return f(player)
-    end)
-    return (ok and res) and true or false
-  end
-  local sleeping = safeCall('isSleeping')
+  local sleeping = player:getPose() == 'SLEEPING'
   S.is_sleep = sleeping and 1 or 0
   S.is_close_eyes = sleeping and 1 or 0
-  S.is_sneak = safeCall('isSneaking') and 1 or 0
-  S.is_passenger = safeCall('isPassenger') and 1 or 0
-  local okFood, food = pcall(function() local f = player.getFood; return f and f(player) end)
-  S.food_level = (okFood and tonumber(food)) or 20
-  S.in_shield_block_cooldown = S.in_shield_block_cooldown or 0
+  S.is_sneak = player:isSneaking() and 1 or 0
+  S.is_passenger = (player:getVehicle() ~= nil) and 1 or 0
+  S.food_level = tonumber(player:getFood()) or 20
 end
 __ysm_update_ysm_state()
 local function __update_ctrl_state()
   __ysm_update_ysm_state()
+  -- Clear per-tick item/match memoization once per tick (shared by all controllers evaluated this tick).
+  local Y = _G.__ysm
+  Y._sc = {}; Y._mc = {}
   local C = _G.__ysm_ctrl
   if not player:isLoaded() then return end
-  local function callBool(name, def)
-    local ok, r = pcall(function() local f = player[name]; if type(f) ~= 'function' then return nil end; return f(player) end)
-    if ok and r ~= nil then return r and true or false end
-    return def and true or false
-  end
-  local ground = callBool('isOnGround', true)
-  local sprint = callBool('isSprinting', false)
-  local sneak = callBool('isCrouching', false)
-  local water = callBool('isInWater', false)
-  local gliding = callBool('isGliding', false)
-  local swimStroke = callBool('isVisuallySwimming', false)
-  local climbable = callBool('isClimbing', false)
-  local alive = callBool('isAlive', true)
-  local okV, vel = pcall(function() return player:getVelocity() end)
-  local hspeed = 0
-  if okV and vel then hspeed = math.sqrt((vel.x or 0)*(vel.x or 0) + (vel.z or 0)*(vel.z or 0)) end
+  local ground = player:isOnGround() and true or false
+  local sprint = player:isSprinting() and true or false
+  local sneak = player:isCrouching() and true or false
+  local water = player:isInWater() and true or false
+  local gliding = player:isGliding() and true or false
+  local swimStroke = player:isVisuallySwimming() and true or false
+  local climbable = player:isClimbing() and true or false
+  local alive = player:isAlive() and true or false
+  local sleeping = player:getPose() == 'SLEEPING'
+  local riding = player:getVehicle() ~= nil
+  local vel = player:getVelocity()
+  local vx = (vel and vel.x) or 0
+  local vy = (vel and vel.y) or 0
+  local vz = (vel and vel.z) or 0
+  local hspeed = math.sqrt(vx * vx + vz * vz)
   local prevMoving = rawget(_G, '__ysm_moving_flag') and true or false
   local moving = prevMoving and (hspeed > 0.012) or (hspeed > 0.035)
   _G.__ysm_moving_flag = moving
-  -- Official YSM Control classify: fly = player abilities.flying (creative flight), not elytra gliding.
   local flyAbil = false
-  local okN, nbt = pcall(function() return player:getNbt() end)
-  if okN and type(nbt) == 'table' and type(nbt.abilities) == 'table' then
+  local nbt = player:getNbt()
+  if type(nbt) == 'table' and type(nbt.abilities) == 'table' then
     local fl = nbt.abilities.flying
     flyAbil = (fl == true or tonumber(fl) == 1)
   end
@@ -738,23 +688,21 @@ local function __update_ctrl_state()
   elseif ground and moving then sel = 'walk'
   else sel = 'idle'
   end
-  if (sel == 'idle' or sel == 'sneaking') and callBool('isSleeping', false) then sel = 'sleep' end
+  if (sel == 'idle' or sel == 'sneaking') and sleeping then sel = 'sleep' end
   C[sel] = 1
-  C.sleep = callBool('isSleeping', false) and 1 or 0
-  local hurtN = 0
-  pcall(function() local n = player:getNbt(); if type(n) == 'table' then hurtN = tonumber(n.HurtTime or n.hurtTime) or 0 end end)
+  C.sleep = sleeping and 1 or 0
+  local hurtN = (type(nbt) == 'table') and (tonumber(nbt.HurtTime or nbt.hurtTime) or 0) or 0
   C.attacked = (hurtN > 0 and hurtN < 20) and 1 or 0
-  C.riptide = callBool('isRiptide', false) and 1 or 0
-  C.sit = (callBool('isPassenger', false) and not climbable) and 1 or 0
-  C.use = callBool('isUsingItem', false) and 1 or 0
-  C.ladder_up = (climbable and not ground and vel and (vel.y or 0) > 0.01) and 1 or 0
-  C.ladder_down = 0
-  C.ladder_down = (climbable and not ground and vel and (vel.y or 0) < -0.01) and 1 or 0
+  C.riptide = player:riptideSpinning() and 1 or 0
+  C.sit = (riding and not climbable) and 1 or 0
+  C.use = player:isUsingItem() and 1 or 0
+  C.ladder_up = (climbable and not ground and vy > 0.01) and 1 or 0
+  C.ladder_down = (climbable and not ground and vy < -0.01) and 1 or 0
   C.ladder_stillness = (climbable and not ground and C.ladder_up == 0 and C.ladder_down == 0) and 1 or 0
-  local okM, mh = pcall(function() return player:getMainHandStack() end)
-  local mhId = (okM and mh and mh.id) and tostring(mh.id) or ''
+  local mh = player:getHeldItem(false)
+  local mhId = (mh and mh.id) and tostring(mh.id) or ''
   C.hold = (mhId ~= '' and mhId ~= 'minecraft:air') and 1 or 0
-  C.swing = callBool('isSwingingArm', false) and 1 or 0
+  C.swing = player:isSwingingArm() and 1 or 0
   C.playing_extra_animation = (type(_G.__ysm_extra_playing) == 'function') and _G.__ysm_extra_playing() or 0
 end
 )LUA";
@@ -789,7 +737,7 @@ end
     if (options.includeActionWheel && modern && manifest.contains("properties")) {
         avatarLua += "local __wheel_setup = " + generateWheelLua(manifest["properties"], options.modelName, sem, lopts, result.diagnostics);
     }
-    avatarLua += "function events.entity_init()\n  __ysm_filter_frame = __ysm_filter_frame + 1\n";
+    avatarLua += "function events.entity_init()\n";
     if (options.hideVanilla) {
         avatarLua += "  vanilla_model.PLAYER:setVisible(false);\n  vanilla_model.ARMOR:setVisible(false);\n";
         if (!options.showCape) avatarLua += "  vanilla_model.CAPE:setVisible(false);\n";
@@ -797,16 +745,13 @@ end
     }
     avatarLua += "  __ysm_reset_parent_types(models and (models.main or models[_G.__ysm_model_name]))\n  __ysm_setup_head_limit()\n";
     for (const auto& s : initScripts) avatarLua += s + "\n";
-    avatarLua += "  if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then pcall(function() vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end) end\n";
-    avatarLua += "end\nfunction events.tick()\n  __ysm_filter_frame = __ysm_filter_frame + 1\n  __update_ctrl_state()\n";
+    avatarLua += "  vanilla_model.RIGHT_ITEM:setVisible(true)\n  vanilla_model.LEFT_ITEM:setVisible(true)\n";
+    avatarLua += "end\nfunction events.tick()\n  __update_ctrl_state()\n";
     for (const auto& s : updateScripts) avatarLua += s + "\n";
     if (!ctrlOut.lua.empty()) avatarLua += "  __fsm.tick(0.05, 1)\n";
     else avatarLua += "  _G.__ysm.time = (_G.__ysm.time or 0) + 0.05\n";
-    avatarLua += "end\nfunction events.render(delta, context, matrix)\n  __ysm_filter_frame = __ysm_filter_frame + 1\n  __ysm_physics_step()\n  _G.delta = delta or 1\n"
-               "  -- Keep vanilla held items enabled in both first and third person: first person renders them natively at the camera hand,\n"
-               "  -- while third person is redirected by Figura's ItemInHandLayer mixin to the RightItemPivot / LeftItemPivot groups.\n"
-               "  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n";
-
+    // Physics step and frame delta once per render pass; vanilla hiding/held-item visibility are event-driven, not per-frame pcall loops.
+    avatarLua += "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\nend\n\n";
     std::filesystem::path outDir = options.outputDir.empty() ? (root / "figura_out") : options.outputDir;
     try {
         std::filesystem::create_directories(outDir);
