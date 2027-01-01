@@ -728,7 +728,7 @@ local function __update_ctrl_state()
   local mh = player:getHeldItem(false)
   local mhId = (mh and mh.id) and tostring(mh.id) or ''
   C.hold = (mhId ~= '' and mhId ~= 'minecraft:air') and 1 or 0
-  C.swing = player:isSwingingArm() and 1 or 0
+  C.swing = (player:isSwingingArm() and not sleeping) and 1 or 0
   C.playing_extra_animation = (type(_G.__ysm_extra_playing) == 'function') and _G.__ysm_extra_playing() or 0
 end
 )LUA";

@@ -134,8 +134,11 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                 {"states", {
                     {"default", {{"animations", json::array()}, {"blend_transition", 0.0},
                                  {"transitions", json::array({{{"swing", "ctrl.swing && !ctrl.playing_extra_animation"}}})}}},
+                    // Vanilla entity.swinging lasts ~6 ticks (~0.3s) while swing animations run ~1-1.6s.
+                    // Official SwingPredicate returns PlayState.CONTINUE so PLAY_ONCE finishes naturally
+                    // (reloading only on swingTime==0); do not abort on !ctrl.swing. Wheel extras may preempt.
                     {"swing", {{"animations", json::array({"swing_hand"})}, {"blend_transition", 0.05},
-                               {"transitions", json::array({{{"default", "!ctrl.swing || ctrl.playing_extra_animation || q.all_animations_finished"}}})}}}
+                               {"transitions", json::array({{{"default", "ctrl.playing_extra_animation || q.all_animations_finished"}}})}}}
                 }}
             };
             existingCtrlIds.insert("player.swing");
@@ -229,7 +232,7 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                     trObj[stName] = "ctrl.swing && !ctrl.playing_extra_animation && ctrl.hold('mainhand', " + luaQuote(swingItems[i].pat) + ")";
                     defaultTr.push_back(trObj);
                     stMap[stName] = {{"animations", json::array({swingItems[i].anim})}, {"blend_transition", 0.0},
-                                     {"transitions", json::array({json{{"default", "!ctrl.swing || q.all_animations_finished"}}})}};
+                                     {"transitions", json::array({json{{"default", "q.all_animations_finished"}}})}};
                 }
                 stMap["default"] = {{"animations", json::array()}, {"blend_transition", 0.0}, {"transitions", defaultTr}};
                 synthCtrls["player.swing_items"] = {{"initial_state", "default"}, {"states", stMap}};
