@@ -25,7 +25,7 @@ std::vector<json> loadAnimationFiles(const json& playerFiles, const std::filesys
 std::string lowerAscii(std::string value);
 std::set<std::string> stripAccessoryBones(json& geometry, const std::regex& pattern);
 void stripAccessoryAnimationTracks(std::vector<json>& docs, const std::set<std::string>& removedNames);
-std::string generateWheelLua(const json& properties, const std::string& modelName, const SemanticOptions& sem, const LuaGenOptions& lopts, std::vector<Diagnostic>& diags);
+std::string generateWheelLua(const json& properties, const std::string& modelName, const SemanticOptions& sem, const LuaGenOptions& lopts, std::vector<Diagnostic>& diags, const std::filesystem::path& inputDir = std::filesystem::path());
 json buildAvatarMetadata(const json& metadata);
 bool findAvatarIconPng(const json& metadata, const std::filesystem::path& root, std::vector<unsigned char>& outBytes,
                        const std::string& ffmpegExe = "ffmpeg");

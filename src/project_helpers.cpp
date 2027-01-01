@@ -97,11 +97,44 @@ std::string stripMcFormat(const std::string& in) {
 
 std::string generateWheelLua(const json& properties, const std::string& modelName,
                              const SemanticOptions& sem, const LuaGenOptions& lopts,
-                             std::vector<Diagnostic>& diags) {
+                             std::vector<Diagnostic>& diags, const std::filesystem::path& inputDir) {
     if (!properties.is_object()) return "";
     const json& topExtra = properties.contains("extra_animation") && properties["extra_animation"].is_object()
         ? properties["extra_animation"] : json();
     if (!topExtra.is_object() || topExtra.empty()) return "";
+
+    // Load pack lang/*.json (static generation locale: zh_cn first, en_us fallback) so button titles match the
+    // official roulette's LanguageManager lookups (properties.extra_animation.<key>, config_forms.<i>.title,
+    // config_forms.<i>.labels.<j>) instead of leaving slots blank when ysm.json values are empty strings.
+    auto loadLangFile = [&](const char* fileName) -> json {
+        if (inputDir.empty()) return json::object();
+        std::filesystem::path canon;
+        const std::filesystem::path cand = inputDir / "lang" / fileName;
+        if (!containedCanonicalPath(inputDir, cand, canon)) return json::object();
+        try {
+            std::ifstream f(canon, std::ios::binary);
+            if (!f) return json::object();
+            json j = json::parse(f);
+            return j.is_object() ? j : json::object();
+        } catch (...) {
+            return json::object();
+        }
+    };
+    json langZh = loadLangFile("zh_cn.json");
+    json langEn = loadLangFile("en_us.json");
+    bool hasZh = !langZh.empty();
+    auto i18n = [&](const std::string& key, const std::string& fallback) -> std::string {
+        auto pick = [&](const json& tbl) -> std::string {
+            if (tbl.contains(key) && tbl[key].is_string()) {
+                std::string s = tbl[key].get<std::string>();
+                if (!s.empty()) return s;
+            }
+            return "";
+        };
+        std::string s = pick(langZh);
+        if (s.empty()) s = pick(langEn);
+        return s.empty() ? fallback : s;
+    };
 
     struct Page { int parent = -1; std::vector<std::string> buttons; };
     std::vector<Page> pages;
@@ -136,32 +169,66 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
         return empty;
     };
 
+    // Official YSM roulette semantics (AnimationRouletteScreen): `key` is the playable animation name or
+    // special key (#return, #classifyId); `value` optionally points to an inner config button ("#cfgId").
+    // Label text comes from lang key properties.extra_animation.<key> with the value/button name as fallback.
+    auto entryLabel = [&](const std::string& key, const std::string& val) -> std::string {
+        std::string def = val;
+        if (val.rfind("#", 0) == 0) {
+            const json& bi = findConfigButton(val.substr(1));
+            if (bi.is_object()) def = bi.value("name", std::string());
+        }
+        std::string t = i18n("properties.extra_animation." + key, def);
+        if (t.empty() || t.rfind("#", 0) == 0) t = key;
+        return t;
+    };
+    auto configLinkLabel = [&](const std::string& cfgId) -> std::string {
+        const json& bi = findConfigButton(cfgId);
+        std::string nm = bi.is_object() ? bi.value("name", std::string()) : "";
+        std::string label = i18n("properties.extra_animation_buttons." + cfgId + ".title", nm);
+        bool digitsOnly = !label.empty() && std::all_of(label.begin(), label.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+        if (label.empty() || digitsOnly) label = hasZh ? "轮盘配置" : "Wheel Config";
+        return label;
+    };
+
     std::function<int(const std::string&, int, int)> buildConfig;
-    std::function<int(const json&, int, int)> buildClassify;
+    std::function<int(const std::string&, int, int)> buildClassify;
+    std::set<std::string> clsActive;
 
     auto populateExtra = [&](auto&& self, const json& map, int pageId, int parentPageId, int depth) -> void {
-        if (!map.is_object() || depth > 8) return;
+        if (!map.is_object() || depth > 5) return;
+        std::set<std::string> linkedCfg;
         for (auto it = map.begin(); it != map.end(); ++it) {
             std::string key = it.key();
-            std::string label = it.value().is_string() ? it.value().get<std::string>() : key;
+            std::string val = it.value().is_string() ? it.value().get<std::string>() : "";
             if (key == "#return") {
-                pages[pageId].buttons.push_back(btnLine(pageId, label.empty() ? "返回" : label, "minecraft:arrow",
+                std::string backTitle = val.empty() ? std::string("返回") : val;
+                pages[pageId].buttons.push_back(btnLine(pageId, backTitle, "minecraft:arrow",
                     "function() _G.__ysm_wheel_go(" + std::to_string(parentPageId) + ") end"));
             } else if (key.rfind("#", 0) == 0) {
                 std::string cid = key.substr(1);
                 int child = buildClassify(cid, pageId, depth + 1);
+                if (child < 0) continue;
+                std::string label = i18n("properties.extra_animation." + key, val.empty() ? cid : val);
+                if (label.empty() || label.rfind("#", 0) == 0) label = cid;
                 pages[pageId].buttons.push_back(btnLine(pageId, label, "minecraft:book",
                     "function() _G.__ysm_wheel_go(" + std::to_string(child) + ") end"));
-            } else if (!label.empty() && label[0] == '#') {
-                std::string cfgId = label.substr(1);
-                int child = buildConfig(cfgId, pageId, depth + 1);
-                pages[pageId].buttons.push_back(btnLine(pageId, label.substr(1), "minecraft:paper",
-                    "function() _G.__ysm_wheel_go(" + std::to_string(child) + ") end"));
             } else {
-                std::string args = luaQuote(key);
-                if (!label.empty() && label[0] != '#' && label != key) args += ", " + luaQuote(label);
-                std::string ping = addPing("  _G.__ysm_wheel_play_extra(" + args + ")");
-                pages[pageId].buttons.push_back(btnLine(pageId, label, "minecraft:stick", ping, "_G.__ysm_wheel_stop_extra"));
+                // Every normal key plays the animation named by key (never by value).
+                std::string title = entryLabel(key, val);
+                std::string ping = addPing("  _G.__ysm_wheel_play_extra(" + luaQuote(key) + ")");
+                pages[pageId].buttons.push_back(btnLine(pageId, title, "minecraft:stick", ping, "_G.__ysm_wheel_stop_extra"));
+                // If value points to a config button (#cfgId), expose that config page as an additional action
+                // since Figura's flat action wheel has no concentric inner ring like YSM's roulette GUI.
+                if (val.rfind("#", 0) == 0) {
+                    std::string cfgId = val.substr(1);
+                    if (findConfigButton(cfgId).is_object() && !linkedCfg.count(cfgId)) {
+                        linkedCfg.insert(cfgId);
+                        int child = buildConfig(cfgId, pageId, depth);
+                        pages[pageId].buttons.push_back(btnLine(pageId, configLinkLabel(cfgId), "minecraft:paper",
+                            "function() _G.__ysm_wheel_go(" + std::to_string(child) + ") end"));
+                    }
+                }
             }
         }
     };
@@ -169,13 +236,24 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
     buildConfig = [&](const std::string& id, int parentPageId, int depth) -> int {
         int pid = newPage(parentPageId);
         const json& btnInfo = findConfigButton(id);
-        std::string pageLabel = btnInfo.is_object() ? btnInfo.value("name", id) : id;
-        (void)pageLabel;
-        if (depth < 8 && btnInfo.is_object() && btnInfo.contains("config_forms") && btnInfo["config_forms"].is_array()) {
-            for (const auto& form : btnInfo["config_forms"]) {
+        (void)depth;
+        if (btnInfo.is_object() && btnInfo.contains("config_forms") && btnInfo["config_forms"].is_array()) {
+            const json& forms = btnInfo["config_forms"];
+            for (size_t fi = 0; fi < forms.size(); ++fi) {
+                const json& form = forms[fi];
                 if (!form.is_object()) continue;
                 std::string type = form.value("type", std::string());
-                std::string title = form.value("title", std::string("配置"));
+                std::string formTitle = form.value("title", std::string());
+                std::string cfgKey = "properties.extra_animation_buttons." + id + ".config_forms." + std::to_string(fi);
+                // Prefer inline titles/labels from ysm.json: trimmed/free manifests can carry fewer config_forms
+                // than a full-edition lang file, so positional lang indices may point at a different option group.
+                std::string title = formTitle;
+                if (title.empty()) {
+                    std::string fval = form.value("value", std::string());
+                    std::string leaf = fval.empty() ? "" : fval.substr(fval.find_last_of('.') == std::string::npos ? 0 : fval.find_last_of('.') + 1);
+                    title = leaf.empty() ? id : leaf;
+                }
+                (void)cfgKey;
                 std::string var = form.value("value", std::string());
                 if (var.empty()) continue;
                 auto vr = compileMolang(var, sem, lopts, MolangOutputMode::Expression);
@@ -217,10 +295,18 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
                         auto cr = compileMolang(script, sem, lopts, MolangOutputMode::StatementBlock);
                         for (auto d : cr.diagnostics) { d.context = "wheel.radio"; diags.push_back(d); }
                         if (!cr.ok()) continue;
+                        // labels.<N> in lang is keyed by label ordinal; scripts assign N explicitly, so extract the
+                        // assigned constant to stay immune to object key ordering in nlohmann::json.
+                        std::smatch am;
+                        std::string idxStr;
+                        if (std::regex_search(script, am, std::regex("=\\s*(-?[0-9]+)\\s*;?\\s*$"))) idxStr = am[1].str();
+                        std::string lbl = lit.key();
+                        if (lbl.empty() && !idxStr.empty()) lbl = i18n(cfgKey + ".labels." + idxStr, lit.key());
+                        if (lbl.empty()) lbl = title;
                         LuaGenerator gen(lopts);
                         std::string body = "  local t = {}\n" + gen.generateChunk(cr.program);
                         std::string ping = addPing(body);
-                        pages[rpid].buttons.push_back(btnLine(rpid, lit.key(), "minecraft:lime_dye", ping));
+                        pages[rpid].buttons.push_back(btnLine(rpid, lbl, "minecraft:lime_dye", ping));
                     }
                     pages[pid].buttons.push_back(btnLine(pid, title, "minecraft:book",
                         "function() _G.__ysm_wheel_go(" + std::to_string(rpid) + ") end"));
@@ -229,12 +315,16 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
                     pages[pid].buttons.push_back(btnLine(pid, title, "minecraft:lever", ping));
                 } else if (type == "range") {
                     double mn = form.value("min", 0.0), mx = form.value("max", 1.0), step = form.value("step", 0.1);
-                    std::ostringstream os;
-                    os << "  " << initLv << "local cur = tonumber(" << lv << ") or " << mn << "\n"
-                       << "  cur = cur + " << step << "; if cur > " << mx << " then cur = " << mn << " end\n"
+                    // Neutral scale-like default 1 when inside [min,max] avoids jumping from model default 1 to min.
+                    double defVal = (mn <= 1.0 && mx >= 1.0) ? 1.0 : mn;
+                    std::ostringstream os, resetOs;
+                    os << "  " << initLv << "local cur = tonumber(" << lv << ") or " << defVal << "\n"
+                       << "  cur = cur + " << step << "; if cur > " << mx << " + 0.000001 then cur = " << mn << " end\n"
                        << "  " << lv << " = cur";
+                    resetOs << "  " << initLv << lv << " = " << defVal;
                     std::string ping = addPing(os.str());
-                    pages[pid].buttons.push_back(btnLine(pid, title, "minecraft:slime_ball", ping));
+                    std::string rping = addPing(resetOs.str());
+                    pages[pid].buttons.push_back(btnLine(pid, title, "minecraft:slime_ball", ping, rping));
                 }
             }
         }
@@ -242,13 +332,17 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
     };
 
     buildClassify = [&](const std::string& id, int parentPageId, int depth) -> int {
+        // Official roulette caps classify stack depth at 5; also guard against cyclic classify references
+        // that would otherwise expand pages exponentially during conversion.
+        if (id.empty() || depth > 5 || clsActive.count(id)) return -1;
+        clsActive.insert(id);
         int pid = newPage(parentPageId);
         const json& c = findClassify(id);
         if (c.is_object() && c.contains("extra_animation"))
             populateExtra(populateExtra, c["extra_animation"], pid, parentPageId, depth);
+        clsActive.erase(id);
         return pid;
     };
-
     newPage(-1);
     populateExtra(populateExtra, topExtra, 0, 0, 0);
     // Add explicit Back buttons to every non-root page.

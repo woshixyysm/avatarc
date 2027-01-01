@@ -437,6 +437,25 @@ void testWheelAndLocomotionSlots() {
         CHECK(wlua.find("a:restart()") != std::string::npos);
         CHECK(wlua.find("ipairs(animations:getAnimations())") != std::string::npos);
 
+        // Official roulette key/value roles: key plays the animation; value "#cfg" adds a config link.
+        // Cyclic classify references must terminate without exponential page expansion or blank titles.
+        json props2 = json::parse(R"({
+            "extra_animation": {"e0": "#cfg1", "e1": "", "#sub": "Sub"},
+            "extra_animation_buttons": [{"id": "cfg1", "name": "CfgOne",
+                "config_forms": [{"type": "checkbox", "title": "Tog", "value": "v.opt_x"}]}],
+            "extra_animation_classify": [{"id": "sub", "extra_animation": {"#sub": "Self"}}]
+        })");
+        std::vector<Diagnostic> ds2;
+        std::string w2 = project_internal::generateWheelLua(props2, "main", SemanticOptions{}, LuaGenOptions{}, ds2);
+        CHECK(w2.find("__ysm_wheel_play_extra(\"e0\")") != std::string::npos);
+        CHECK(w2.find("__ysm_wheel_play_extra(\"e1\")") != std::string::npos);
+        CHECK(w2.find("btn(pages[0], \"e1\", \"minecraft:stick\"") != std::string::npos);
+        CHECK(w2.find(", \"minecraft:paper\", function() _G.__ysm_wheel_go(") != std::string::npos);
+        CHECK(w2.find(", \"\", \"minecraft:") == std::string::npos);
+        size_t pageCount = 0, pos = 0;
+        while ((pos = w2.find("action_wheel:newPage()", pos)) != std::string::npos) { ++pageCount; pos += 20; }
+        CHECK(pageCount <= 4);
+
         json cj = json::parse(R"({"animation_controllers":{"player.main":{"initial_state":"idle","states":{"idle":{"animations":"idle_a","blend_transition":0.1}}}}})");
         auto ctrls = AnimationController::fromJson(cj, ds);
         auto cr = ControllerCompiler().compile(ctrls);

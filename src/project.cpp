@@ -769,7 +769,7 @@ end
 
     if (!ctrlOut.lua.empty()) avatarLua += "local __fsm = (function()\n" + ctrlOut.lua + "\nend)()\n";
     if (options.includeActionWheel && modern && manifest.contains("properties")) {
-        avatarLua += "local __wheel_setup = " + generateWheelLua(manifest["properties"], options.modelName, sem, lopts, result.diagnostics);
+        avatarLua += "local __wheel_setup = " + generateWheelLua(manifest["properties"], options.modelName, sem, lopts, result.diagnostics, options.inputDir);
     }
     {
         std::map<std::string, std::vector<std::string>> uuidToPath;
