@@ -172,6 +172,14 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     result.diagnostics.insert(result.diagnostics.end(), animConv.diagnostics.begin(), animConv.diagnostics.end());
     geo.bbmodel["animations"] = animConv.animations;
     if (options.modelScale != 1.0) scaleFiguraBbmodel(geo.bbmodel, options.modelScale);
+    // Apply manifest width_scale / height_scale (YSM scales model width on X/Z and height on Y) directly
+    // into baked geometry and position keyframes so avatar dimensions match official YSM sizing.
+    if (manifest.contains("properties") && manifest["properties"].is_object()) {
+        double ws = manifest["properties"].value("width_scale", 1.0);
+        double hs = manifest["properties"].value("height_scale", 1.0);
+        if (std::isfinite(ws) && std::isfinite(hs) && ws > 0.0 && hs > 0.0 && (ws != 1.0 || hs != 1.0))
+            scaleFiguraBbmodelAxes(geo.bbmodel, ws, hs, ws);
+    }
 
     std::vector<AnimationController> controllers;
     ControllerCompileResult ctrlOut;

@@ -1067,12 +1067,19 @@ std::vector<unsigned char> transcodeAssetToPng(const std::filesystem::path& inpu
 
 
 void scaleFiguraBbmodel(json& bbmodel, double factor) {
-    if (!std::isfinite(factor) || factor <= 0.0 || factor == 1.0) return;
-    auto scaleCoords = [factor](json& arr) {
+    scaleFiguraBbmodelAxes(bbmodel, factor, factor, factor);
+}
+
+void scaleFiguraBbmodelAxes(json& bbmodel, double sx, double sy, double sz) {
+    if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz) || sx <= 0.0 || sy <= 0.0 || sz <= 0.0) return;
+    if (sx == 1.0 && sy == 1.0 && sz == 1.0) return;
+    auto scaleCoords = [sx, sy, sz](json& arr) {
         if (!arr.is_array()) return;
-        for (auto& v : arr) if (v.is_number()) v = v.get<double>() * factor;
+        const double fs[3] = {sx, sy, sz};
+        for (size_t i = 0; i < arr.size() && i < 3; ++i) if (arr[i].is_number()) arr[i] = arr[i].get<double>() * fs[i];
     };
-    auto scaleScalar = [factor](json& slot) {
+    auto scaleScalar = [](json& slot, double factor) {
+        if (factor == 1.0) return;
         if (slot.is_number()) { slot = slot.get<double>() * factor; return; }
         if (!slot.is_string()) return;
         const std::string s = slot.get<std::string>();
@@ -1093,7 +1100,7 @@ void scaleFiguraBbmodel(json& bbmodel, double factor) {
             for (const char* k : {"from", "to", "origin"}) {
                 if (e.contains(k)) scaleCoords(e[k]);
             }
-            if (e.contains("inflate") && e["inflate"].is_number()) e["inflate"] = e["inflate"].get<double>() * factor;
+            if (e.contains("inflate") && e["inflate"].is_number()) e["inflate"] = e["inflate"].get<double>() * sx;
         }
     }
     std::function<void(json&)> walkGroup = [&](json& node) {
@@ -1115,9 +1122,8 @@ void scaleFiguraBbmodel(json& bbmodel, double factor) {
                     if (!kf.contains("data_points") || !kf["data_points"].is_array()) continue;
                     for (auto& dp : kf["data_points"]) {
                         if (!dp.is_object()) continue;
-                        for (const char* ax : {"x", "y", "z"}) {
-                            if (dp.contains(ax)) scaleScalar(dp[ax]);
-                        }
+                        const std::pair<const char*, double> axes[3] = {{"x", sx}, {"y", sy}, {"z", sz}};
+                        for (const auto& pa : axes) if (dp.contains(pa.first)) scaleScalar(dp[pa.first], pa.second);
                     }
                 }
             }

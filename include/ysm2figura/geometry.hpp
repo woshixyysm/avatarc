@@ -20,6 +20,7 @@ struct GeometryOptions {
 // Uniformly scale a compiled Figura .bbmodel in model space: element from/to/origin/inflate, group origins,
 // and position-channel keyframe coordinates (numeric values and Lua expressions). Rotations and UVs are unchanged.
 void scaleFiguraBbmodel(json& bbmodel, double factor);
+void scaleFiguraBbmodelAxes(json& bbmodel, double sx, double sy, double sz);
 
 // Binary visibility-scale binding: a bone whose single-keyframe uniform 0/1 scale track was replaced by
 // constant scale=1 and is instead driven via edge-triggered part:setVisible in generated Lua.

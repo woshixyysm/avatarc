@@ -4,10 +4,10 @@
 
 Compiles a multi-controller JSON via `avatarc controller`, executes the generated Lua module
 inside Figura's LuaJ runtime against a Figura AnimationPlayer-like mock (priority, blend,
-play/stop, ONCE->HOLD conversion, loop/holding progression, missing handles), and drives
+play/stop, per-slot loop overrides, loop/holding progression, missing handles), and drives
 thousands of ticks covering:
   - rapid state transitions during active fades and multi-hop tick chains;
-  - an ONCE animation entering HOLD and staying put for hundreds of ticks (no restart loop);
+  - a declared-ONCE animation in a custom slot stopping on completion with no per-tick restart loop;
   - cross-controller sequential handoff of a shared animation handle;
   - a state referencing a missing (nil) animation handle and subsequent recovery;
   - final convergence back to idle/off with expected blend weights and no stuck fades.
@@ -27,15 +27,22 @@ CONTROLLER_DOC = {"animation_controllers": {
         "initial_state": "idle",
         "states": {
             "idle": {"animations": {"idle_a": 1}, "blend_transition": 0.2,
-                     "transitions": [{"once_st": "ctrl.once == 1"}, {"run": "ctrl.go == 1"}, {"missing": "ctrl.miss == 1"}]},
+                     "transitions": [{"run": "ctrl.go == 1"}, {"missing": "ctrl.miss == 1"}]},
             "run": {"animations": {"walk_a": 0.75, "shared_anim": 0.6}, "blend_transition": 0.3,
                     "transitions": [{"shared_hold": "ctrl.sh == 1"}, {"idle": "ctrl.go == 0"}]},
             "shared_hold": {"animations": {"shared_anim": 0.5}, "blend_transition": 0.25,
                             "transitions": [{"idle": "ctrl.go == 0"}]},
-            "once_st": {"animations": {"once_a": 1}, "blend_transition": 0.1,
-                        "transitions": [{"idle": "ctrl.once == 0"}]},
             "missing": {"animations": {"nonexistent_anim_xyz": 1}, "blend_transition": 0.1,
                         "transitions": [{"idle": "ctrl.miss == 0"}]}
+        }
+    },
+    "player.custom_once": {
+        "initial_state": "off",
+        "states": {
+            "off": {"animations": {}, "blend_transition": 0.1,
+                    "transitions": [{"hold_st": "ctrl.once == 1"}]},
+            "hold_st": {"animations": {"once_a": 1}, "blend_transition": 0.1,
+                        "transitions": [{"off": "ctrl.once == 0"}]}
         }
     },
     "player.parallel_extra": {
@@ -75,7 +82,7 @@ local function newAnim(name, loopMode, length)
 end
 
 local animTable = {}
-for _, spec in ipairs({{'idle_a','LOOP',2},{'walk_a','LOOP',1},{'shared_anim','LOOP',2},{'once_a','ONCE',0.4},{'b_idle','LOOP',2}}) do
+for _, spec in ipairs({{'idle_a','LOOP',2},{'walk_a','ONCE',1},{'shared_anim','LOOP',2},{'once_a','ONCE',0.4},{'b_idle','LOOP',2}}) do
   animTable[spec[1]] = newAnim(spec[1], spec[2], spec[3])
 end
 -- Deliberately omit 'nonexistent_anim_xyz' to exercise missing-handle behavior.
@@ -100,7 +107,8 @@ local function step(dt)
   for _, a in ipairs(all_anims) do
     if not a:isStopped() then
       a._age = a._age + dt
-      if a._loop == 'HOLD' and a._age >= a._len then a._holding = true end
+      if a._loop == 'ONCE' and a._age >= a._len then a:stop()
+      elseif a._loop == 'HOLD' and a._age >= a._len then a._holding = true end
     end
   end
   assert(type(ctrl.state('player.main')) == 'string' and type(ctrl.state('player.parallel_extra')) == 'string')
@@ -118,16 +126,23 @@ for f = 1, 6000 do
   step(0.05)
 end
 
--- 2) ONCE -> HOLD persistence: holding animation must not be restarted every tick.
+-- 2a) Built-in player.main overrides declared-ONCE walk to LOOP so locomotion never freezes.
+__ysm_ctrl = { go = 1, sh = 0, miss = 0, once = 0, b_take = 0 }
+for f = 1, 200 do step(0.05) end
+local walkA = animTable['walk_a']
+assert(ctrl.state('player.main') == 'run' and walkA:getLoop() == 'LOOP' and not walkA:isStopped() and not walkA:isHolding(),
+       'player.main walk was not overridden to continuous LOOP: loop=' .. tostring(walkA:getLoop()) .. ' stopped=' .. tostring(walkA:isStopped()) .. ' holding=' .. tostring(walkA:isHolding()))
+
+-- 2b) Custom slot declared-ONCE animation finishes via stop() and must not be restarted every tick.
 __ysm_ctrl = { go = 0, sh = 0, miss = 0, once = 1, b_take = 0 }
 for f = 1, 10 do step(0.05) end
-assert(ctrl.state('player.main') == 'once_st', 'expected once_st, got ' .. tostring(ctrl.state('player.main')))
+assert(ctrl.state('player.custom_once') == 'hold_st', 'expected custom_once hold_st, got ' .. tostring(ctrl.state('player.custom_once')))
 local onceA = animTable['once_a']
 for f = 1, 300 do step(0.05) end
-assert(onceA:isHolding(), 'ONCE animation should be holding')
-local pcHold = onceA.playCount
+assert(onceA:isStopped() and not onceA:isHolding(), 'custom ONCE animation should stop on completion')
+local pcDone = onceA.playCount
 for f = 1, 200 do step(0.05) end
-assert(onceA.playCount == pcHold, 'HOLDING once animation restarted ' .. tostring(onceA.playCount - pcHold) .. ' times')
+assert(onceA.playCount == pcDone, 'finished ONCE animation restarted ' .. tostring(onceA.playCount - pcDone) .. ' times')
 
 -- 3) Cross-controller shared handle handoff (A run -> idle while B off -> take_shared).
 __ysm_ctrl = { go = 1, sh = 0, miss = 0, once = 0, b_take = 0 }
