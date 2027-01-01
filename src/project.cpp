@@ -214,81 +214,95 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     }
     avatarLua += std::string("_G.__ysm_first_person_arm_no_anim = ") + (options.firstPersonArmNoAnim ? "true\n" : "false\n");
     avatarLua += std::string("_G.__ysm_first_person_walk_arms = ") + (options.firstPersonWalkArms ? "true\n" : "false\n");
-    // Direct calls on verified FiguraModelPart/Animation APIs: deterministic methods are NOT wrapped in pcall.
-    avatarLua += R"LUA(-- Model hierarchy setup: ParentType normalization, head pitch clamp, and FP arm offset hooks.
-function __ysm_reset_parent_types(part)
+    // View-layer glue (preRender matrix hooks, ParentType writes) keeps guarded boundaries and per-render
+    // held-item visibility: engine item layers and bone customizations can interact per render pass, whereas
+    // controller/entity-state helpers above/below use direct verified calls.
+    avatarLua += R"LUA(function __ysm_reset_parent_types(part)
   if part == nil then return end
-  local pt = part:getParentType()
-  local nm = part:getName()
-  if pt and pt ~= 'None' and pt ~= 'Model' then
-    -- Head keeps vanilla look; item pivots keep matrix hooks. Arm subtrees use Model outside FP to avoid double vanilla pose.
+  local okPt, pt = pcall(function() return part:getParentType() end)
+  local okN, nm = pcall(function() return part:getName() end)
+  if okPt and pt and pt ~= 'None' and pt ~= 'Model' then
+    -- Only Head keeps its vanilla ParentType (needed for vanilla head look). Arms must NOT keep LeftArm/RightArm:
+    -- Figura's matrix-only pass (which builds RightItemPivot/LeftItemPivot matrices for held items) runs
+    -- applyVanillaTransforms WITHOUT preRender, so vanilla arm walk/swing/item pose would still drive the held
+    -- sword/item even when preRender cleared it for the visible model. Item pivots keep their own parent types.
     local keepRoot = (pt == 'Head') and (nm == pt)
     local keepPivot = (pt == 'RightItemPivot' or pt == 'LeftItemPivot')
     local keepArm = (pt == 'LeftArm' or pt == 'RightArm')
-    if not keepRoot and not keepPivot and not keepArm then part:setParentType('Model') end
+    if not keepRoot and not keepPivot and not keepArm then
+      pcall(function() part:setParentType('Model') end)
+    end
   end
-  local ch = part:getChildren()
-  if type(ch) == 'table' then for _, c in pairs(ch) do __ysm_reset_parent_types(c) end end
+  local ok, ch = pcall(function() return part:getChildren() end)
+  if ok and type(ch) == 'table' then for _, c in pairs(ch) do __ysm_reset_parent_types(c) end end
 end
+local __ysm_arm_bp = {}
 local __ysm_head_bp = {}
 function __ysm_setup_head_limit()
   local root = models and (models.main or models[_G.__ysm_model_name])
-  if not root then return end
+  -- Keep Head's vanilla ParentType; no first-person arm overrides here.
   local function walk(p)
     if p == nil then return nil end
-    if p:getName() == 'Head' then return p end
-    local ch = p:getChildren()
-    if type(ch) == 'table' then for _, c in pairs(ch) do local r = walk(c); if r then return r end end end
+    if p.getName and p:getName() == 'Head' and p.getOffsetRot and p.setOffsetRot and p.setPreRender then return p end
+    local ok, ch = pcall(function() return p:getChildren() end)
+    if ok and type(ch) == 'table' then for _, c in pairs(ch) do local r = walk(c); if r then return r end end end
     return nil
   end
-  local head = walk(root)
-  if head then
-    if not __ysm_head_bp[head] then local hp = head:getPos(); __ysm_head_bp[head] = {x = (hp and hp.x) or 0, y = (hp and hp.y) or 0, z = (hp and hp.z) or 0} end
+  local ok, head = pcall(function() return walk(models and (models.main or models[_G.__ysm_model_name])) end)
+  if ok and head then
+    if not __ysm_head_bp[head] then
+      local okP, hbp = pcall(function() return head:getPos() end)
+      if okP and hbp then __ysm_head_bp[head] = {x = hbp.x or 0, y = hbp.y or 0, z = hbp.z or 0} end
+    end
     local hbp = __ysm_head_bp[head]
-    head:setPreRender(function()
-      local v = head:getOffsetRot()
-      local tr = head:getTrueRot()
-      local cx = (v and v.x) or 0
-      local trueX = (tr and tr.x) or cx
-      local wantX = math.max(-45, math.min(45, trueX))
-      local cy = (v and v.y) or 0
-      local cz = (v and v.z) or 0
-      head:setOffsetRot(cx + (wantX - trueX), cy, cz)
-      local op = head:getOffsetPivot()
-      if op then head:setPos(hbp.x - (op.x or 0), hbp.y - (op.y or 0), hbp.z - (op.z or 0)) end
+    pcall(function()
+      head:setPreRender(function(delta, renderMode, part)
+        pcall(function()
+          local v = part:getOffsetRot()
+          if v then
+            local cx = v.x or 0
+            if part.getTrueRot then
+              local tr = part:getTrueRot()
+              local tx = (tr and tr.x) or cx
+              local want = tx
+              if want > 45 then want = 45 elseif want < -45 then want = -45 end
+              cx = cx + (want - tx)
+            else
+              if cx > 45 then cx = 45 elseif cx < -45 then cx = -45 end
+            end
+            part:setOffsetRot(cx, v.y or 0, v.z or 0)
+          end
+          local op = part.getOffsetPivot and part:getOffsetPivot() or nil
+          if op and hbp and part.setPos then part:setPos(hbp.x - (op.x or 0), hbp.y - (op.y or 0), hbp.z - (op.z or 0)) end
+        end)
+      end)
     end)
   end
 end
-__ysm_reset_parent_types(models and (models.main or models[_G.__ysm_model_name]))
+__ysm_reset_parent_types(models and (models.main or models[_G and _G.__ysm_model_name]))
 __ysm_setup_head_limit()
-
+-- Optional pure parent-space vertical/depth lift in first person only (no ParentType or rotation changes).
 local __ysm_lift_attached = false
-local __ysm_arm_pt_roots = {}
-local function __ysm_collect_arms(p)
-  if not p then return end
-  local nm = p:getName()
-  if (nm == 'LeftArm' or nm == 'RightArm') and not __ysm_arm_pt_roots[nm] then __ysm_arm_pt_roots[nm] = p end
-  local ch = p:getChildren()
-  if type(ch) == 'table' then for _, c in pairs(ch) do __ysm_collect_arms(c) end end
-end
-
 local function __ysm_setup_arm_lift()
   if __ysm_lift_attached then return end
-  local root = models and (models.main or models[_G.__ysm_model_name])
+  local root = models and (models.main or models[_G and _G.__ysm_model_name])
   if not root then return end
   local foundAny = false
-  local function collectSubtree(part, out)
-    out[#out + 1] = part
-    local ch = part:getChildren()
-    if type(ch) == 'table' then for _, c in pairs(ch) do collectSubtree(c, out) end end
+  local function collectSubtree(p, out)
+    if not p then return end
+    out[#out + 1] = p
+    local ok, ch = pcall(function() return p:getChildren() end)
+    if ok and type(ch) == 'table' then for _, c in pairs(ch) do collectSubtree(c, out) end end
   end
   local function snapBases(list)
     local baseOR, basePos, baseOS = {}, {}, {}
     for _, bp in ipairs(list) do
-      local o = bp:getOffsetRot(); local pv = bp:getPos(); local sv = bp:getOffsetScale()
-      baseOR[bp] = {x = (o and o.x) or 0, y = (o and o.y) or 0, z = (o and o.z) or 0}
-      basePos[bp] = {x = (pv and pv.x) or 0, y = (pv and pv.y) or 0, z = (pv and pv.z) or 0}
-      baseOS[bp] = {x = (sv and sv.x) or 1, y = (sv and sv.y) or 1, z = (sv and sv.z) or 1}
+      local okO, o = pcall(function() return bp:getOffsetRot() end)
+      baseOR[bp] = (okO and o) and {x = o.x or 0, y = o.y or 0, z = o.z or 0} or {x = 0, y = 0, z = 0}
+      local okP, pv = pcall(function() return bp:getPos() end)
+      basePos[bp] = (okP and pv) and {x = pv.x or 0, y = pv.y or 0, z = pv.z or 0} or {x = 0, y = 0, z = 0}
+      local okS, sv = pcall(function() return bp:getOffsetScale() end)
+      baseOS[bp] = (okS and sv) and {x = sv.x or 1, y = sv.y or 1, z = sv.z or 1} or {x = 1, y = 1, z = 1}
     end
     return baseOR, basePos, baseOS
   end
@@ -304,97 +318,128 @@ local function __ysm_setup_arm_lift()
     end
   end
   local function restoreBone(bp, bpos, bor, bos)
-    bp:setPos(bpos.x, bpos.y, bpos.z)
-    bp:setOffsetRot(bor.x, bor.y, bor.z)
-    bp:setOffsetScale(bos.x, bos.y, bos.z)
+    pcall(function() bp:setPos(bpos.x, bpos.y, bpos.z) end)
+    pcall(function() bp:setOffsetRot(bor.x, bor.y, bor.z) end)
+    pcall(function() bp:setOffsetScale(bos.x, bos.y, bos.z) end)
   end
   local ancShared = {}
-  local function walk(part)
-    local nm = part:getName()
-    if nm == 'LeftArm' or nm == 'RightArm' then
+  local function walk(p)
+    if not p then return end
+    local okN, nm = pcall(function() return p:getName() end)
+    if okN and (nm == 'LeftArm' or nm == 'RightArm') and p.setPreRender and p.setMatrix and p.getPos then
       foundAny = true
       local subParts = {}
-      collectSubtree(part, subParts)
+      collectSubtree(p, subParts)
+      -- Strict ancestors above p, from root-most down to direct parent of p
       local ancChain = {}
-      local cur = part
+      local cur = p
       for _ = 1, 24 do
-        local par = cur:getParent()
-        if not par then break end
+        local okPa, par = pcall(function() return cur:getParent() end)
+        if not (okPa and par) then break end
         ancChain[#ancChain + 1] = par
         cur = par
       end
       local ancOnly = {}
       for i = #ancChain, 1, -1 do ancOnly[#ancOnly + 1] = ancChain[i] end
-      local topPart = ancOnly[1] or part
+      local topPart = ancOnly[1] or p
       if #ancOnly > 0 then
         local entry = ancShared[topPart]
         if not entry then
           entry = { bones = {}, seen = {}, ancOR = nil, ancPos = nil, ancOS = nil }
           ancShared[topPart] = entry
-          topPart:setPreRender(function()
-            local fp = renderer and renderer:isFirstPerson()
+          topPart:setPreRender(function(delta, renderMode, part)
+            local noAnim = _G.__ysm_first_person_arm_no_anim and true or false
+            local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
+            local fp = (okCam and camFp) and true or false
             if not fp then
               for _, bp in ipairs(entry.bones) do restoreBone(bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp]) end
-            elseif _G.__ysm_first_person_arm_no_anim then
-              for _, bp in ipairs(entry.bones) do cleanBone(bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp]) end
+              return
+            end
+            if noAnim then
+              for _, bp in ipairs(entry.bones) do
+                pcall(cleanBone, bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp])
+              end
             end
           end)
         end
         for _, bp in ipairs(ancOnly) do
           if not entry.seen[bp] then entry.seen[bp] = true; entry.bones[#entry.bones + 1] = bp end
         end
-        entry.ancOR, entry.ancPos, entry.ancOS = snapBases(entry.bones)
+        local aor, apos, aos = snapBases(entry.bones)
+        entry.ancOR, entry.ancPos, entry.ancOS = aor, apos, aos
       end
       local baseOR, basePos, baseOS = snapBases(subParts)
       local directKids = {}
-      local kids = part:getChildren()
-      if type(kids) == 'table' then for _, ch in pairs(kids) do directKids[#directKids + 1] = ch end end
-      -- Pre-build identity template once per arm; cache translation matrix T by (lift, fwd).
-      -- Matrix algebra: (m*S)*T == m*(S*T); one copy() per child per frame instead of four.
-      local T0 = part:getPositionMatrix():copy():reset()
-      local cachedT, tLift, tFwd = nil, nil, nil
-      part:setPreRender(function()
-        local lift = tonumber(_G.__ysm_first_person_arm_lift) or 0
-        local fwd = tonumber(_G.__ysm_first_person_arm_z) or 0
-        local sc = tonumber(_G.__ysm_first_person_arm_scale) or 1
-        local fp = renderer and renderer:isFirstPerson()
-        if not fp then
-          for _, bp in ipairs(subParts) do restoreBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
-          return
-        end
-        if _G.__ysm_first_person_arm_no_anim then
-          for _, bp in ipairs(subParts) do cleanBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
-        end
-        if lift ~= 0 or fwd ~= 0 or sc ~= 1 then
-          if not cachedT or tLift ~= lift or tFwd ~= fwd then
-            tLift, tFwd = lift, fwd
-            cachedT = T0:copy():translate(0, -lift, fwd)
+      local okKids, kids = pcall(function() return p:getChildren() end)
+      if okKids and type(kids) == 'table' then for _, ch in pairs(kids) do directKids[#directKids + 1] = ch end end
+      pcall(function()
+        p:setPreRender(function(delta, renderMode, part)
+          local lift = tonumber(_G.__ysm_first_person_arm_lift) or 0
+          local fwd = tonumber(_G.__ysm_first_person_arm_z) or 0
+          local sc = tonumber(_G.__ysm_first_person_arm_scale) or 1
+          local noAnim = _G.__ysm_first_person_arm_no_anim and true or false
+          local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
+          local fp = (okCam and camFp) and true or false
+          if not fp then
+            for _, bp in ipairs(subParts) do restoreBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
+            return
           end
-          for _, ch in ipairs(directKids) do
-            local a = ch:getPositionMatrix():copy():scale(sc, sc, sc):multiply(cachedT)
-            ch:setMatrix(a)
+          if noAnim then
+            for _, bp in ipairs(subParts) do
+              pcall(cleanBone, bp, basePos[bp], baseOR[bp], baseOS[bp])
+            end
           end
-        end
+          if lift ~= 0 or fwd ~= 0 or sc ~= 1 then
+            pcall(function()
+              for _, ch in ipairs(directKids) do
+                pcall(function()
+                  ch:setPos(ch:getPos())
+                  local m = ch:getPositionMatrix()
+                  if m then
+                    local T = m:copy():reset()
+                    T:translate(0, -lift, fwd)
+                    local S = m:copy():reset()
+                    S:scale(sc, sc, sc)
+                    local g = S:copy():multiply(T)
+                    local a = m:copy():multiply(g)
+                    ch:setMatrix(a)
+                  end
+                end)
+              end
+            end)
+          end
+        end)
       end)
     end
-    local ch = part:getChildren()
-    if type(ch) == 'table' then for _, c in pairs(ch) do walk(c) end end
+    local ok, ch = pcall(function() return p:getChildren() end)
+    if ok and type(ch) == 'table' then for _, c in pairs(ch) do walk(c) end end
   end
-  walk(root)
-  __ysm_collect_arms(root)
+  pcall(function() walk(root) end)
   if foundAny then __ysm_lift_attached = true end
 end
-__ysm_setup_arm_lift()
-
--- Switch arm ParentType only on FP/TP mode transitions (edge-triggered, never per-frame churn).
+pcall(__ysm_setup_arm_lift)
+-- Keep LeftArm/RightArm ParentType only in first person; third person uses plain Model bones (no vanilla offsetRot/pivot double-apply).
+local __ysm_arm_pt_roots = nil
 local __ysm_arm_pt_last_fp = nil
 function events.world_render(delta)
-  local fp = (renderer and renderer:isFirstPerson()) and true or false
+  local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
+  local fp = (okCam and camFp) and true or false
+  if not __ysm_arm_pt_roots then
+    __ysm_arm_pt_roots = {}
+    local root = models and (models.main or models[_G and _G.__ysm_model_name])
+    local function w(p)
+      if not p or (__ysm_arm_pt_roots.LeftArm and __ysm_arm_pt_roots.RightArm) then return end
+      local okN, nm = pcall(function() return p:getName() end)
+      if okN and (nm == 'LeftArm' or nm == 'RightArm') and not __ysm_arm_pt_roots[nm] then __ysm_arm_pt_roots[nm] = p end
+      local okC, ch = pcall(function() return p:getChildren() end)
+      if okC and type(ch) == 'table' then for _, c in pairs(ch) do w(c) end end
+    end
+    pcall(function() w(root) end)
+  end
   if __ysm_arm_pt_last_fp ~= fp then
     __ysm_arm_pt_last_fp = fp
     for nm, p in pairs(__ysm_arm_pt_roots) do
-      local want = fp and nm or 'Model'
-      if p:getParentType() ~= want then p:setParentType(want) end
+      if p and p.setParentType then pcall(function() p:setParentType(fp and nm or 'Model') end) end
     end
   end
 end
@@ -526,7 +571,7 @@ function __ysm_perlin_noise(seed, x, y, z)
     __plerp(v, __plerp(u, __pgrad(__perm(AA), fx, fy, fz), __pgrad(__perm(BA), fx - 1, fy, fz)),
                __plerp(u, __pgrad(__perm(AB), fx, fy - 1, fz), __pgrad(__perm(BB), fx - 1, fy - 1, fz))),
     __plerp(v, __plerp(u, __pgrad(__perm(AA + 1), fx, fy, fz - 1), __pgrad(__perm(BA + 1), fx - 1, fy, fz - 1)),
-               __plerp(u, __pgrad(__perm(AB + 1), fx, fy - 1, fz), __pgrad(__perm(BB + 1), fx - 1, fy, fz - 1))))
+               __plerp(u, __pgrad(__perm(AB + 1), fx, fy - 1, fz - 1), __pgrad(__perm(BB + 1), fx - 1, fy - 1, fz - 1))))
 end
 local function __slot_index(slot)
   if type(slot) == 'number' then return math.floor(slot) end
@@ -751,7 +796,7 @@ end
     if (!ctrlOut.lua.empty()) avatarLua += "  __fsm.tick(0.05, 1)\n";
     else avatarLua += "  _G.__ysm.time = (_G.__ysm.time or 0) + 0.05\n";
     // Physics step and frame delta once per render pass; vanilla hiding/held-item visibility are event-driven, not per-frame pcall loops.
-    avatarLua += "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\nend\n\n";
+    avatarLua += "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
     std::filesystem::path outDir = options.outputDir.empty() ? (root / "figura_out") : options.outputDir;
     try {
         std::filesystem::create_directories(outDir);
