@@ -130,15 +130,64 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
             existingCtrlIds.insert("player.swing");
         }
         if (!existingCtrlIds.count("player.use")) {
-            std::string useAnim = nonEmptyAnims.count("use_mainhand") ? std::string("use_mainhand")
-                                : (nonEmptyAnims.count("use_offhand") ? std::string("use_offhand") : std::string());
-            if (!useAnim.empty()) {
+            // Official YSM UsePredicate + ConditionalUse: while isUsingItem() and not sleeping, select the
+            // animation by active hand's used item via $id -> #tag -> :classify/UseAnim precedence, falling back
+            // to generic use_mainhand / use_offhand on the active hand. Previously only a single generic state
+            // was emitted, so drawing a bow played generic use_mainhand instead of use_mainhand:bow.
+            struct UseCand { std::string anim; std::string cond; int tier; };
+            std::vector<UseCand> ucands;
+            std::set<std::string> seenUse;
+            for (const auto& hSpec : {std::pair<const char*, const char*>{"mainhand", "use_mainhand"}, {"offhand", "use_offhand"}}) {
+                const std::string handKey = hSpec.first;
+                const std::string prefix = hSpec.second;
+                for (const auto& a : bbAnimations) {
+                    if (!a.is_object() || !a.contains("name") || !a["name"].is_string()) continue;
+                    std::string nm = a["name"].get<std::string>();
+                    if (nm.size() <= prefix.size() || nm.rfind(prefix, 0) != 0 || referencedAnims.count(nm) || !seenUse.insert(nm).second) continue;
+                    char sep = nm[prefix.size()];
+                    if (sep != '$' && sep != '#' && sep != ':') continue;
+                    std::string rest = nm.substr(prefix.size() + 1);
+                    if (rest.empty() || (sep == ':' && rest == "none")) continue;
+                    std::string pat;
+                    int tier = 2;
+                    if (sep == '$') {
+                        tier = 0;
+                        if (rest.find(':') == std::string::npos) rest = "minecraft:" + rest;
+                        pat = "$" + rest;
+                    } else if (sep == '#') {
+                        tier = 1;
+                        pat = "#" + rest;
+                    } else {
+                        tier = 2;
+                        pat = ":" + rest;
+                    }
+                    ucands.push_back({nm, "ctrl.use(" + luaQuote(handKey) + ", " + luaQuote(pat) + ")", tier});
+                }
+            }
+            std::stable_sort(ucands.begin(), ucands.end(), [](const UseCand& x, const UseCand& y) { return x.tier < y.tier; });
+            // Generic per-hand fallback states (ConditionalUse returns empty -> UsePredicate plays use_<hand>).
+            // Passing empty pattern '' to __item_matches matches any non-empty stack on that active hand.
+            for (const auto& fb : {std::pair<const char*, const char*>{"mainhand", "use_mainhand"}, {"offhand", "use_offhand"}}) {
+                if (nonEmptyAnims.count(fb.second)) {
+                    ucands.push_back({fb.second, std::string("ctrl.use(") + luaQuote(fb.first) + ", '')", 3});
+                }
+            }
+            if (!ucands.empty()) {
                 json uStates = json::object();
-                uStates["default"] = {{"animations", json::array()}, {"blend_transition", 0.05},
-                                      {"transitions", json::array({json{{"use", "ctrl.use"}}})}};
-                json uTr = json::array();
-                uTr.push_back(json{{"default", "!ctrl.use || q.all_animations_finished"}});
-                uStates["use"] = json{{"animations", json::array({useAnim})}, {"blend_transition", 0.05}, {"transitions", uTr}};
+                json defaultTr = json::array();
+                for (size_t i = 0; i < ucands.size(); ++i) {
+                    defaultTr.push_back(json{{"use_" + std::to_string(i), ucands[i].cond}});
+                    json trs = json::array();
+                    for (size_t j = 0; j < ucands.size(); ++j) {
+                        if (i == j) continue;
+                        std::string cond = (j < i) ? ucands[j].cond : ("(" + ucands[j].cond + " && !(" + ucands[i].cond + "))");
+                        trs.push_back(json{{"use_" + std::to_string(j), cond}});
+                    }
+                    trs.push_back(json{{"default", "!(" + ucands[i].cond + ")"}});
+                    uStates["use_" + std::to_string(i)] = {{"animations", json::array({ucands[i].anim})},
+                        {"blend_transition", 0.1}, {"transitions", trs}};
+                }
+                uStates["default"] = {{"animations", json::array()}, {"blend_transition", 0.1}, {"transitions", defaultTr}};
                 synthCtrls["player.use"] = {{"initial_state", "default"}, {"states", uStates}};
                 existingCtrlIds.insert("player.use");
             }

@@ -575,8 +575,11 @@ end
   local stack = nil
   if kind == 'use' then
     if not player:isUsingItem() then stack = false; Y._sc[ckey] = false; return nil end
+    local okH, ah = pcall(function() return player:getActiveHand() end)
+    local activeSlot = (okH and ah == 'OFF_HAND') and 'offhand' or 'mainhand'
+    if s ~= activeSlot then stack = false; Y._sc[ckey] = false; return nil end
     stack = player:getActiveItem()
-    if (not stack or stack.id == nil or stack.id == 'minecraft:air') and s == 'offhand' then stack = player:getHeldItem(true) end
+    if not stack or stack.id == nil or stack.id == 'minecraft:air' then stack = player:getHeldItem(activeSlot == 'offhand') end
   elseif s == 'mainhand' then
     stack = player:getHeldItem(false)
   elseif s == 'offhand' then
@@ -605,8 +608,11 @@ end
     else avatarLua += R"LUA(local function __ysm_slot_stack(kind, s)
   if kind == 'use' then
     if not player:isUsingItem() then return nil end
+    local okH, ah = pcall(function() return player:getActiveHand() end)
+    local activeSlot = (okH and ah == 'OFF_HAND') and 'offhand' or 'mainhand'
+    if s ~= activeSlot then return nil end
     local stack = player:getActiveItem()
-    if (not stack or stack.id == nil or stack.id == 'minecraft:air') and s == 'offhand' then stack = player:getHeldItem(true) end
+    if not stack or stack.id == nil or stack.id == 'minecraft:air' then stack = player:getHeldItem(activeSlot == 'offhand') end
     return stack
   elseif s == 'mainhand' then return player:getHeldItem(false)
   elseif s == 'offhand' then return player:getHeldItem(true)
