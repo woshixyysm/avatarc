@@ -826,14 +826,11 @@ end
                 defaultZeroVars.insert(it->str().substr(2)); // strip "v."
         } else if (node.is_array()) for (const auto& x : node) scanVars(x);
         else if (node.is_object()) {
-            for (auto it = node.begin(); it != node.end(); ++it) {
-                if (it.key() == "value" && it.value().is_string()) {
-                    std::string v = it.value().get<std::string>();
-                    if (v.rfind("v.", 0) == 0) defaultZeroVars.insert(v.substr(2));
-                    else if (v.rfind("variable.", 0) == 0) defaultZeroVars.insert(v.substr(9));
-                }
-                scanVars(it.value());
-            }
+            // NOTE: do NOT pre-fill variables found in `"value": "v.xxx"` fields. In YSM properties / GUI
+            // config forms (range sliders etc.), `"value"` is the BOUND VARIABLE NAME, not a usage implying
+            // default 0 — pre-filling e.g. v.player_size breaks `v.player_size ?? 1` and scales Root to 0.
+            // Only `v.roaming.*` toggle strings matched by roamingRe above default to 0.
+            for (auto it = node.begin(); it != node.end(); ++it) scanVars(it.value());
         }
     };
     for (const auto& doc : animDocs) scanVars(doc);

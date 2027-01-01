@@ -8,7 +8,8 @@ void testProject() {
     std::filesystem::create_directories(dir);
     json manifest = {
         {"spec", 2}, {"metadata", {{"name", "Test"}}},
-        {"properties", {{"extra_animation", {{"animation.test.idle", "Idle"}}}}},
+        {"properties", {{"extra_animation", {{"animation.test.idle", "Idle"}}},
+            {"extra_animation_buttons", json::array({{{"config_forms", json::array({{{"type", "range"}, {"value", "v.player_size"}, {"min", 0.5}, {"max", 1.5}}})}}})}}},
         {"files", {{"player", {
             {"model", {{"main", "models/main.json"}}},
             {"animation", {{"main", "animations/main.animation.json"}}},
@@ -60,6 +61,8 @@ void testProject() {
     CHECK(mainLua.find("__ysm_physics_step()") != std::string::npos);
     CHECK(mainLua.find("__ysm_filter_frame") == std::string::npos);
     CHECK(mainLua.find("getMainHandStack") == std::string::npos);
+    // Slider binding fields ("value":"v.player_size") must NOT force v.player_size to 0 (breaks `v.player_size ?? 1`).
+    CHECK(mainLua.find("v[\"player_size\"] = v[\"player_size\"] or 0") == std::string::npos);
     CHECK(mainLua.find("local __ysm_lift_attached = false\nlocal __ysm_lift_attached") == std::string::npos);
     CHECK(mainLua.find("function events.entity_init()\n") != std::string::npos);
     CHECK(mainLua.find("function events.tick()\n  __update_ctrl_state()") != std::string::npos);
