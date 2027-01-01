@@ -349,16 +349,21 @@ local function __ysm_setup_arm_lift()
       if #ancOnly > 0 then
         local entry = ancShared[topPart]
         if not entry then
-          entry = { bones = {}, seen = {}, ancOR = nil, ancPos = nil, ancOS = nil }
+          entry = { bones = {}, seen = {}, ancOR = nil, ancPos = nil, ancOS = nil, prevFp = false }
           ancShared[topPart] = entry
           topPart:setPreRender(function(delta, renderMode, part)
             local noAnim = _G.__ysm_first_person_arm_no_anim and true or false
             local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
             local fp = (okCam and camFp) and true or false
             if not fp then
-              for _, bp in ipairs(entry.bones) do restoreBone(bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp]) end
+              -- Restore offsets only on FP->TP transition; TP steady state performs zero setter writes/matrix dirties.
+              if entry.prevFp then
+                entry.prevFp = false
+                for _, bp in ipairs(entry.bones) do restoreBone(bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp]) end
+              end
               return
             end
+            entry.prevFp = true
             if noAnim then
               for _, bp in ipairs(entry.bones) do
                 pcall(cleanBone, bp, entry.ancPos[bp], entry.ancOR[bp], entry.ancOS[bp])
@@ -377,6 +382,7 @@ local function __ysm_setup_arm_lift()
       local okKids, kids = pcall(function() return p:getChildren() end)
       if okKids and type(kids) == 'table' then for _, ch in pairs(kids) do directKids[#directKids + 1] = ch end end
       pcall(function()
+        local prevArmFp = false
         p:setPreRender(function(delta, renderMode, part)
           local lift = tonumber(_G.__ysm_first_person_arm_lift) or 0
           local fwd = tonumber(_G.__ysm_first_person_arm_z) or 0
@@ -385,9 +391,13 @@ local function __ysm_setup_arm_lift()
           local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
           local fp = (okCam and camFp) and true or false
           if not fp then
-            for _, bp in ipairs(subParts) do restoreBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
+            if prevArmFp then
+              prevArmFp = false
+              for _, bp in ipairs(subParts) do restoreBone(bp, basePos[bp], baseOR[bp], baseOS[bp]) end
+            end
             return
           end
+          prevArmFp = true
           if noAnim then
             for _, bp in ipairs(subParts) do
               pcall(cleanBone, bp, basePos[bp], baseOR[bp], baseOS[bp])
@@ -886,14 +896,14 @@ end
     avatarLua += "  __ysm_reset_parent_types(models and (models.main or models[_G.__ysm_model_name]))\n  __ysm_setup_head_limit()\n";
     for (const auto& s : initScripts) avatarLua += s + "\n";
     avatarLua += "  vanilla_model.RIGHT_ITEM:setVisible(true)\n  vanilla_model.LEFT_ITEM:setVisible(true)\n";
-    avatarLua += "end\nfunction events.tick()\n  __update_ctrl_state()\n";
+    avatarLua += "end\nfunction events.tick()\n  __update_ctrl_state()\n  __ysm_sync_visibility()\n";
     for (const auto& s : updateScripts) avatarLua += s + "\n";
     if (!ctrlOut.lua.empty()) avatarLua += "  __fsm.tick(0.05, 1)\n";
     else avatarLua += "  _G.__ysm.time = (_G.__ysm.time or 0) + 0.05\n";
     // Physics step and frame delta once per render pass; vanilla hiding/held-item visibility are event-driven, not per-frame pcall loops.
         std::string renderTail = "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  ";
     if (options.optLevel >= 2) renderTail += "_G.__ysm_rf = (rawget(_G, '__ysm_rf') or 0) + 1\n  ";
-    renderTail += "  __ysm_sync_visibility()\n  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
+    renderTail += "  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
     avatarLua += renderTail;
     std::filesystem::path outDir = options.outputDir.empty() ? (root / "figura_out") : options.outputDir;
     try {
