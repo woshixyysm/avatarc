@@ -61,7 +61,7 @@ local function newAnim(name, loopMode, length)
   function a:setLoop(l) self._loop = l end
   function a:isStopped() return self._stopped end
   function a:isHolding() return self._holding end
-  function a:isPlaying() return not self._stopped end
+  function a:isPlaying() return not self._stopped and not self._holding end
   function a:play() if self._stopped or self._holding then self._age = 0; self._holding = false; self.playCount = self.playCount + 1 end; self._stopped = false end
   function a:stop() self._stopped = true; self._holding = false end
   function a:setBlend(b)
@@ -172,7 +172,7 @@ local function newAnim(name)
   function a:setLoop(l) self._loop = l end
   function a:isStopped() return self._stopped end
   function a:isHolding() return self._holding end
-  function a:isPlaying() return not self._stopped end
+  function a:isPlaying() return not self._stopped and not self._holding end
   function a:play() self._stopped = false; self._holding = false end
   function a:stop() self._stopped = true; self._holding = false end
   function a:setBlend(b)

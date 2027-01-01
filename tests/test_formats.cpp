@@ -443,7 +443,7 @@ void testWheelAndLocomotionSlots() {
         CHECK(cr.ok());
         CHECK(cr.lua.find("local function __wheel_owns(a)") != std::string::npos);
         CHECK(cr.lua.find("if not __wheel_owns(a) then a:setPriority(prio) end") != std::string::npos);
-        CHECK(cr.lua.find("if a and a:isPlaying() and not __wheel_owns(a) then") != std::string::npos);
+        CHECK(cr.lua.find("if a and not a:isStopped() and not __wheel_owns(a) then") != std::string::npos);
         CHECK(cr.lua.find("if __wheel_owns(f.a) then table.remove(__fading, i)") != std::string::npos);
         // Shared slot-weight closures + direct table dispatch: no write-only state tables or dead fade tick loops.
         CHECK(cr.lua.find("__state_anim_names") == std::string::npos && cr.lua.find("__slot_n") == std::string::npos);
