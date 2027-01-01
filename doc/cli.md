@@ -1,0 +1,114 @@
+# CLI Reference
+
+Binary name: `avatarc` (Windows: `avatarc.exe`). Run `avatarc <subcommand> --help` for the authoritative option list from CLI11.
+
+General notes:
+- `compile` (alias `y2f`) writes a **directory** to `-o` (containing `avatar.json`, `main.lua`, `<model-name>.bbmodel`, and optionally `ysm_preserve.json` / IR JSON). To install an avatar, copy that directory into `.minecraft/figura/avatars/<name>/` and select it in Figura Wardrobe.
+- Input YSM models may be unpacked folders (`ysm.json` modern spec-2 or legacy `main.json`). `.ysm` packed archives are not unpacked internally unless they are plain ZIPs handled by the model loader — check `src/project_paths.cpp` and unpack archives first when in doubt.
+- Only WebP/AVIF textures require `ffmpeg` (compile time only, never invoked by the generated avatar). Pass `--ffmpeg <path>` if ffmpeg is not on `PATH`.
+
+## Commands overview
+
+| Subcommand | Purpose |
+| --- | --- |
+| `compile` (`y2f` short alias) | Compile an unpacked YSM folder into a Figura avatar directory |
+| `molang` | Compile a Molang expression or script directly to Lua |
+| `geometry` | Convert Bedrock geometry + optional animations to a `.bbmodel` |
+| `controller` | Compile `animation_controllers` JSON to a Lua state-machine module |
+| `to-bedrock` | Convert a `.bbmodel` back to Bedrock geometry JSON (`1.12.0`, `1.16.0`, `1.11.0` legacy, `1.8.0` `poly_mesh`) |
+| `figura2ysm` (`f2y` alias) | Convert a Figura avatar (`.zip` / `.bbmodel` / folder) into a YSM spec-2 project |
+| `model` (`m` alias) | Universal model converter: Java `.java` entity / Bedrock geometry / `.bbmodel` → `ysm`, `fig`, or `bedrock` |
+| `cpm2ysm` / `cpm2fig` | Convert a CPM `.cpmproject` (or unpacked folder / `config.json`) to YSM or Figura |
+| `mpm2ysm` / `mpm2fig` | Convert MPM model part packs to YSM or Figura |
+| `nbs2ysm` / `nbs2fig` | Convert an NBS song into a YSM music timeline or Figura music-player Lua |
+| `render-preview` | Offline software-render Bedrock geometry + UV textures to a PNG image |
+
+## 1. `compile` (YSM → Figura)
+
+```text
+avatarc compile -i <folder> [-o <outDir>] [options]
+```
+
+Key options:
+- `-i, --input` (required): YSM folder containing `ysm.json` or legacy `main.json`.
+- `-o, --output`: output directory (defaults to `<input>/figura_out`).
+- `--model-name <name>`: `.bbmodel` stem and `animations.<name>` namespace (default `main`).
+- `--emit-ir`: also write IR JSON for inspection/round-trip tooling.
+- `--no-controllers`, `--no-textures`, `--no-preserve-file`: omit controller code, embedded textures, or preserve manifest.
+- `--strict-molang`, `--strict-queries`: escalate unmapped/lossy Molang or `query.*` references from warnings to errors.
+- `--keep-vanilla`: do not hide the vanilla player via `vanilla_model`.
+- `--show-cape`: keep the vanilla cape visible while hiding other vanilla parts.
+- First-person arm tuning: `--first-person-arm-lift <px>`, `--first-person-arm-z <px>`, `--first-person-arm-scale <factor>` (default 1.0), `--first-person-arm-model` (treat model as FP-only arm rig), `--no-first-person-arm-anim`, `--first-person-walk-arms`.
+- `--no-action-wheel`: omit generated action-wheel Lua.
+- `--strip-accessories <regex>`: remove case-insensitively matching bones and descendants (including their animation tracks).
+- `--ffmpeg <exe>`: ffmpeg executable path (default `ffmpeg`).
+
+Examples:
+
+```powershell
+./build/avatarc compile -i "D:/models/Satori" -o "D:/avatars/Satori" --model-name main `
+  --first-person-arm-lift 9 --first-person-arm-scale 1.3 --no-first-person-arm-anim
+
+./build/avatarc y2f -i "D:/models/Simple" -o "D:/avatars/Simple"
+```
+
+## 2. `molang`
+
+```powershell
+./build/avatarc molang -c 'q.is_sneaking ? math.sin(q.anim_time * 90) : 0' -m expr
+./build/avatarc molang -f script.molang -m chunk -o out.lua --emit-ir ast.json
+```
+
+- Input: `-c, --code` or `-f, --file`.
+- `-m, --mode`: `expr` (default, Lua expression), `program` (value-returning IIFE), `chunk` (Lua statement block).
+- `--strict-queries`, `--strict-molang`: fail on unmapped queries or lossy degradations such as Actor Reference `->` fallback.
+- `-o, --output`: output Lua file (stdout if omitted); `--emit-ir <file>`: AST JSON output.
+
+## 3. `geometry`
+
+```powershell
+./build/avatarc geometry -i geometry.json -o main.bbmodel -t skin.png --animations anims.json --model-name main
+```
+
+- `-i, --input` (required): Bedrock geometry JSON.
+- `-o, --output` (required): `.bbmodel` destination path.
+- `-t, --texture`: PNG texture(s) to embed (repeatable / multiple values). Non-PNG sources are transcoded via ffmpeg.
+- `--animations`: Bedrock animation JSON file(s) converted into keyframes.
+- `--model-name`, `--strict-molang`, `--ffmpeg`.
+
+## 4. `controller`
+
+```powershell
+./build/avatarc controller -i controllers.json -o controllers.lua --model-name main --emit-ir ctrl_ir.json
+```
+
+- `-i, --input` (required): `animation_controllers` JSON file.
+- `-o, --output` (required): output Lua module path. The module returns a table with `tick(dt, deltaFrame)`, `state(id)`, and `timeInState(id)`.
+- `--model-name` (default `main`): lookup namespace under `animations`.
+- `--strict-molang`, `--emit-ir`.
+
+## 5. Reverse and multi-format conversions
+
+### `to-bedrock`
+
+- `-i` `.bbmodel` file or directory containing `main.bbmodel`; `-o` output directory or `.json` path.
+- `--format-version` (`1.12.0` default, `1.16.0`, `1.11.0`, or `1.8.0`) or `--poly-mesh` (Bedrock 1.8.0 poly_mesh).
+- `--legacy` (1.11.0 identifier-keyed format), `--keep-cube-rotation` (avoid lifting cube rotations to helper bones), `--no-textures`, `--model-name`, `--allow-external-textures` (off by default for path safety).
+
+### `figura2ysm` (alias `f2y`) / `f2y`
+
+- `-i` `.zip` avatar, `.bbmodel`, or folder; `-o` output YSM directory; `--name` display name.
+- Round-trip preservation flags when the avatar was built with avatarc (`ysm_preserve.json`): `--preserve-bones` (`--pb`), `--preserve-labels` (`--pl`), `--preserve-groups` (`--pg`), `--preserve-meta` (`--pm`), `--preserve-all` (`--pa`), `--preserve-file <path>`.
+- `--hide-bones <regex>`, `--fill-standard-slots`, `--no-synth-motion` control output animation cleanup/synthesis.
+
+### `model` (alias `m`)
+
+- `-i` `.java` entity source, Bedrock new/legacy geometry JSON, `.bbmodel`, or folder.
+- `-o` output directory (or `.json` path with `-t bedrock`).
+- `-t, --to` target: `fig` (default Figura avatar), `ysm` (YSM project), `bedrock` (Bedrock 1.12 JSON). `--texture`, `--name` optional overrides.
+
+### CPM / MPM / NBS
+
+- `cpm2ysm` / `cpm2fig`: `-i` `.cpmproject` zip, folder, or `config.json`; `-o` output dir; `--name`.
+- `mpm2ysm` / `mpm2fig`: `-i` MPM pack zip/folder; `-o` output dir; `--name`, `--parts a,b` (select parts to assemble), or `--all-parts`.
+- `nbs2ysm`: `-i song.nbs`, `-o outDir` (or `--into <existingYsmProject>` to merge); see `avatarc nbs2ysm --help` for loop flags. `nbs2fig` emits a standalone Figura music-player avatar script.

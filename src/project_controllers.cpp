@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "project_internal.hpp"
+#include "ysm2figura/path_safety.hpp"
+#include "ysm2figura/output.hpp"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <regex>
+#include <set>
+#include <sstream>
+
+namespace ysm2f {
+namespace project_internal {
+
+bool buildProjectControllers(const json& playerFiles, const std::filesystem::path& root, bool modern,
+                             const ProjectOptions& options, const json& bbAnimations,
+                             const std::map<std::string, std::string>& shortToFull,
+                             const std::vector<json>& animDocs,
+                             std::vector<AnimationController>& controllers,
+                             ControllerCompileResult& ctrlOut, std::vector<Diagnostic>& diags) {
+    if (options.compileControllers) {
+        std::vector<std::filesystem::path> ctrlPaths;
+        if (playerFiles.contains("animation_controllers")) {
+            const auto& c = playerFiles["animation_controllers"];
+            std::filesystem::path cp;
+            if (c.is_string()) { if (resolveManifestPath(root, c.get<std::string>(), "animation_controllers", diags, cp)) ctrlPaths.push_back(cp); }
+            else if (c.is_array()) for (const auto& x : c) if (x.is_string() &&
+                resolveManifestPath(root, x.get<std::string>(), "animation_controllers", diags, cp)) ctrlPaths.push_back(cp);
+        }
+        if (hasErrors(diags)) return false;
+        // Legacy fallback: look for *controller*.json next to common folders if manifest omits it.
+        if (ctrlPaths.empty() && !modern) {
+            std::error_code ec;
+            for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+                std::string fn = pathToUtf8(entry.path().filename());
+                std::filesystem::path canonCtrl;
+                if (fn.find("controller") != std::string::npos && entry.path().extension() == ".json" &&
+                    containedCanonicalPath(root, entry.path(), canonCtrl)) ctrlPaths.push_back(canonCtrl);
+            }
+        }
+        for (const auto& p : ctrlPaths) {
+            try {
+                std::vector<Diagnostic> cdiags;
+                auto parsed = AnimationController::fromJson(ProjectCompiler::loadJsonFile(p), cdiags);
+                tagDiagnostics(cdiags, pathToUtf8(p));
+                diags.insert(diags.end(), cdiags.begin(), cdiags.end());
+                for (auto& c : parsed) controllers.push_back(std::move(c));
+            } catch (const std::exception& e) {
+                diags.push_back({Severity::Error, "project.json", "cannot read controller file " + pathToUtf8(p) + ": " + e.what(), {}, {}});
+            }
+        }
+
+        // YSM built-in discovery fallbacks (ParallelControllerDiscovery + AnimationRegister):
+        // many models ship only empty pre_*/post_* hook controllers and rely on YSM's coded defaults.
+        std::set<std::string> existingCtrlIds;
+        for (const auto& c : controllers) existingCtrlIds.insert(c.id);
+        std::set<std::string> nonEmptyAnims;
+        for (const auto& a : bbAnimations) {
+            if (a.contains("name") && a["name"].is_string() && a.contains("animators") &&
+                a["animators"].is_object() && !a["animators"].empty()) {
+                nonEmptyAnims.insert(a["name"].get<std::string>());
+            }
+        }
+        json synthCtrls = json::object();
+        // Animations already driven by an existing controller must NOT also get an auto controller:
+        // two controllers blending the same Animation handle overwrite each other's blend weight.
+        std::set<std::string> referencedAnims;
+        for (const auto& c : controllers) {
+            for (const auto& st : c.states) {
+                for (const auto& slot : st.second.animations) {
+                    referencedAnims.insert(slot.animation);
+                    auto dotPos = slot.animation.find_last_of('.');
+                    if (dotPos != std::string::npos) referencedAnims.insert(slot.animation.substr(dotPos + 1));
+                }
+            }
+        }
+        auto addAutoParallel = [&](const std::string& prefix, int i) {
+            std::string animName = prefix + std::to_string(i);
+            std::string ctrlId = "player." + animName;
+            if (nonEmptyAnims.count(animName) && !existingCtrlIds.count(ctrlId) && !referencedAnims.count(animName)) {
+                synthCtrls[ctrlId] = {
+                    {"initial_state", "default"},
+                    {"states", {{ "default", {
+                        {"animations", json::array({animName})},
+                        {"blend_transition", 0.0}
+                    }}}}
+                };
+                existingCtrlIds.insert(ctrlId);
+            }
+        };
+        for (int i = 0; i < 8; ++i) {
+            addAutoParallel("parallel", i);
+            addAutoParallel("pre_parallel", i);
+        }
+        if (!existingCtrlIds.count("player.main")) {
+            json states = json::object();
+            // YSM PlayerMainPredicate + AnimationRegister priority tiers (HIGHEST -> LOWEST): single-select
+            // direct switch between main states. ctrl.* is one-hot, so listing all other states in priority
+            // order switches directly in ONE tick (the old empty `transfer` hub caused a 1-tick bind-pose gap).
+            const std::vector<std::string> order = {
+                "death", "swim", "climb", "climbing", "fly", "elytra_fly", "swim_stand",
+                "jump", "sneak", "sneaking", "run", "walk", "idle"
+            };
+            for (const auto& name : order) {
+                json trs = json::array();
+                for (const auto& target : order) {
+                    if (target == name) continue;
+                    trs.push_back({{target, "ctrl." + target}});
+                }
+                states[name] = {
+                    {"animations", json::array({name})},
+                    {"blend_transition", 0.1},
+                    {"transitions", trs}
+                };
+            }
+            synthCtrls["player.main"] = {{"initial_state", "idle"}, {"states", states}};
+        }
+        if (!existingCtrlIds.count("player.swing") && nonEmptyAnims.count("swing_hand")) {
+            synthCtrls["player.swing"] = {
+                {"initial_state", "default"},
+                {"states", {
+                    {"default", {{"animations", json::array()}, {"blend_transition", 0.0},
+                                 {"transitions", json::array({{{"swing", "ctrl.swing && !ctrl.playing_extra_animation"}}})}}},
+                    {"swing", {{"animations", json::array({"swing_hand"})}, {"blend_transition", 0.05},
+                               {"transitions", json::array({{{"default", "!ctrl.swing || ctrl.playing_extra_animation || q.all_animations_finished"}}})}}}
+                }}
+            };
+            existingCtrlIds.insert("player.swing");
+        }
+        if (!existingCtrlIds.count("player.use")) {
+            std::string useAnim = nonEmptyAnims.count("use_mainhand") ? std::string("use_mainhand")
+                                : (nonEmptyAnims.count("use_offhand") ? std::string("use_offhand") : std::string());
+            if (!useAnim.empty()) {
+                json uStates = json::object();
+                uStates["default"] = {{"animations", json::array()}, {"blend_transition", 0.05},
+                                      {"transitions", json::array({json{{"use", "ctrl.use"}}})}};
+                json uTr = json::array();
+                uTr.push_back(json{{"default", "!ctrl.use || q.all_animations_finished"}});
+                uStates["use"] = json{{"animations", json::array({useAnim})}, {"blend_transition", 0.05}, {"transitions", uTr}};
+                synthCtrls["player.use"] = {{"initial_state", "default"}, {"states", uStates}};
+                existingCtrlIds.insert("player.use");
+            }
+        }
+        // YSM built-in swing:<cat>/swing$<id>/swing#<tag> trigger: item-suffix swing animations not driven
+        // by any JSON controller state are triggered on main-hand swing so their bone/timeline tracks run.
+        if (!existingCtrlIds.count("player.swing_items")) {
+            struct SwingItemEntry { std::string anim; std::string pat; };
+            std::vector<SwingItemEntry> swingItems;
+            std::set<std::string> seenSwing;
+            for (const auto& a : bbAnimations) {
+                if (!a.is_object() || !a.contains("name") || !a["name"].is_string()) continue;
+                std::string nm = a["name"].get<std::string>();
+                if (nm.size() < 7 || nm.rfind("swing", 0) != 0 || referencedAnims.count(nm) || !seenSwing.insert(nm).second) continue;
+                char sep = nm[5];
+                if (sep != ':' && sep != '$' && sep != '#') continue;
+                std::string rest = nm.substr(6);
+                if (rest.empty()) continue;
+                swingItems.push_back({nm, std::string(1, sep) + rest});
+            }
+            std::sort(swingItems.begin(), swingItems.end(), [](const SwingItemEntry& x, const SwingItemEntry& y) { return x.anim < y.anim; });
+            if (!swingItems.empty()) {
+                json stMap = json::object();
+                json defaultTr = json::array();
+                for (size_t i = 0; i < swingItems.size(); ++i) {
+                    std::string stName = "swing_" + std::to_string(i);
+                    json trObj = json::object();
+                    trObj[stName] = "ctrl.swing && !ctrl.playing_extra_animation && ctrl.hold('mainhand', " + luaQuote(swingItems[i].pat) + ")";
+                    defaultTr.push_back(trObj);
+                    stMap[stName] = {{"animations", json::array({swingItems[i].anim})}, {"blend_transition", 0.0},
+                                     {"transitions", json::array({json{{"default", "!ctrl.swing || q.all_animations_finished"}}})}};
+                }
+                stMap["default"] = {{"animations", json::array()}, {"blend_transition", 0.0}, {"transitions", defaultTr}};
+                synthCtrls["player.swing_items"] = {{"initial_state", "default"}, {"states", stMap}};
+                existingCtrlIds.insert("player.swing_items");
+            }
+        }
+        if (!synthCtrls.empty()) {
+            auto added = AnimationController::fromJson({{"animation_controllers", synthCtrls}}, diags);
+            for (auto& c : added) controllers.push_back(std::move(c));
+        }
+    }
+
+    if (!controllers.empty()) {
+        ControllerCompileOptions co;
+        co.modelName = options.modelName;
+        co.shortNames = shortToFull;
+        for (const auto& doc : animDocs) {
+            const json& an = doc.contains("animations") && doc["animations"].is_object() ? doc["animations"] : json::object();
+            for (auto it = an.begin(); it != an.end(); ++it) {
+                const json& b = it.value().is_object() ? it.value().value("bones", json::object()) : json::object();
+                if (!b.is_object() || b.empty()) {
+                    co.zeroBoneAnims.insert(it.key());
+                    auto st = shortToFull.find(it.key());
+                    if (st != shortToFull.end()) co.zeroBoneAnims.insert(st->second);
+                }
+            }
+        }
+        co.strictMolang = options.strictMolang || options.strictQueries;
+        ctrlOut = ControllerCompiler(co).compile(controllers);
+
+        diags.insert(diags.end(), ctrlOut.diagnostics.begin(), ctrlOut.diagnostics.end());
+    }
+    return true;
+}
+
+bool loadProjectMolangFunctions(const std::filesystem::path& root, const json& playerFiles,
+                                const json& manifest, bool modern, const ProjectOptions& options,
+                                std::string& functionDefs, std::vector<std::string>& initScripts,
+                                std::vector<std::string>& updateScripts, std::vector<Diagnostic>& diags) {
+    // Compile YSM .molang custom functions and event functions to native Lua.
+    std::string fnDirName = "functions";
+    bool fnDirExplicit = false;
+    if (playerFiles.contains("function_path") && playerFiles["function_path"].is_string()) { fnDirName = playerFiles["function_path"].get<std::string>(); fnDirExplicit = true; }
+    else if (modern && manifest.contains("files") && manifest["files"].contains("function_path") && manifest["files"]["function_path"].is_string()) {
+        fnDirName = manifest["files"]["function_path"].get<std::string>(); fnDirExplicit = true;
+    }
+    std::filesystem::path fnDir;
+    if (!resolveManifestPath(root, fnDirName, "function_path", diags, fnDir)) return false;
+    QueryLayer queryLayer(options.strictQueries || options.strictMolang);
+    SemanticOptions sem = queryLayer.semanticOptions();
+    sem.strictQueries = options.strictQueries || options.strictMolang;
+    sem.strictMolang = options.strictMolang;
+    LuaGenOptions lopts = queryLayer.luaOptions();
+
+    std::error_code fnEc;
+    const bool fnDirIsDir = std::filesystem::is_directory(fnDir, fnEc);
+    if (fnDirExplicit && (!fnDirIsDir || fnEc)) {
+        diags.push_back({Severity::Error, "project.path", "declared function_path is not a readable contained directory: " + fnDirName, {}, {}});
+        return false;
+    }
+    if (fnDirIsDir) {
+        std::vector<std::filesystem::path> molFiles;
+        for (const auto& entry : std::filesystem::directory_iterator(fnDir, fnEc)) {
+            if (fnEc || entry.path().extension() != ".molang") continue;
+            std::filesystem::path canonMol;
+            if (!containedCanonicalPath(root, entry.path(), canonMol) || !entry.is_regular_file(fnEc)) {
+                diags.push_back({Severity::Error, "project.path", "function file fails root containment or is not a regular file (unsafe symlink?): " + pathToUtf8(entry.path()), {}, {}});
+                return false;
+            }
+            molFiles.push_back(canonMol);
+        }
+        std::sort(molFiles.begin(), molFiles.end());
+        for (const auto& f : molFiles) {
+            std::string stem = pathToUtf8(f.stem());
+            std::ifstream in(f, std::ios::binary);
+            if (!in) {
+                diags.push_back({Severity::Error, "project.io", "cannot read function file: " + pathToUtf8(f), {}, {}});
+                return false;
+            }
+            std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (in.bad()) {
+                diags.push_back({Severity::Error, "project.io", "I/O error reading function file: " + pathToUtf8(f), {}, {}});
+                return false;
+            }
+            LuaGenerator gen(lopts);
+            auto r = compileMolang(src, sem, lopts, MolangOutputMode::StatementBlock);
+            for (auto d : r.diagnostics) { d.severity = Severity::Warning; d.file = pathToUtf8(f); d.resource = stem; diags.push_back(d); }
+            if (!r.ok()) continue;
+            std::string chunk = gen.generateChunk(r.program);
+            std::size_t at = stem.find('@');
+            if (at != std::string::npos) {
+                std::string ev = stem.substr(at + 1);
+                if (ev == "player_init") initScripts.push_back("local t = {}\n" + chunk);
+                else if (ev == "player_update") updateScripts.push_back("local t = {}\n" + chunk);
+                else diags.push_back({Severity::Warning, "project.fn", "unsupported YSM event function ignored: " + stem, {}, {}});
+            } else {
+                functionDefs += "__fn[" + luaQuote(stem) + "] = function(args) local t = {}\n" + chunk + "end\n";
+            }
+        }
+    }
+
+    return !hasErrors(diags);
+}
+
+} // namespace project_internal
+} // namespace ysm2f
