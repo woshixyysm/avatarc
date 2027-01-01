@@ -87,6 +87,7 @@ void testProject() {
     CHECK(mainLua.find("m:rotate(d.rx, d.ry, d.rz)") != std::string::npos);
     CHECK(mainLua.find("__ysm_set_arm_parent_types") == std::string::npos);
     CHECK(mainLua.find("setRenderRightArm") != std::string::npos);
+    CHECK(mainLua.find("__ysm_fp_hand_has_item") != std::string::npos);
     // Default FP arm settings apply the universal lift=8 / scale=1.3 / static-lock recipe without per-model tuning.
     {
         ProjectOptions defOpts; defOpts.inputDir = dir; defOpts.outputDir = dir / "out_def";
