@@ -664,10 +664,32 @@ GeometryResult GeometryConverter::convert(const json& bedrockGeometry, const Geo
     return result;
 }
 
+static bool isBinaryScaleExpr(const ExprPtr& e) {
+    if (!e) return false;
+    switch (e->kind) {
+        case ExprKind::Number: return e->number == 0.0 || e->number == 1.0;
+        case ExprKind::Identifier: return e->text == "true" || e->text == "false";
+        case ExprKind::Unary:
+            return e->text == "!" && !e->children.empty() &&
+                   e->children[0]->kind != ExprKind::Assign && e->children[0]->kind != ExprKind::Block;
+        case ExprKind::Binary:
+            return e->text == "==" || e->text == "!=" || e->text == "<" || e->text == ">" ||
+                   e->text == "<=" || e->text == ">=" || e->text == "&&" || e->text == "||";
+        case ExprKind::Ternary:
+            return e->children.size() == 3 && e->children[1]->kind != ExprKind::Block &&
+                   e->children[2]->kind != ExprKind::Block &&
+                   isBinaryScaleExpr(e->children[1]) && isBinaryScaleExpr(e->children[2]);
+        default:
+            return false;
+    }
+}
+
 AnimationConversionResult GeometryConverter::convertAnimations(
     const std::vector<json>& animationRoots,
     const std::map<std::string, std::string>& boneUuids,
-    bool strictMolang, int optLevel) const {
+    bool strictMolang, int optLevel, std::vector<ScaleVisibilityBinding>* visOut) const {
+    struct PendingVisScale { std::string boneUuid; std::string animUuid; std::string luaExpr; };
+    std::vector<PendingVisScale> pendingVis;
     AnimationConversionResult result;
     QueryLayer queries(!strictMolang);
     SemanticOptions sem = queries.semanticOptions();
@@ -785,6 +807,8 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                     }
                     json keyframes = json::array();
                     const json& channels = bit.value();
+                    bool scaleUniCand = false;
+                    std::string scaleRawExpr;
                     for (const std::string channel : {std::string("rotation"), std::string("position"), std::string("scale")}) {
                         if (!channels.contains(channel)) continue;
                         const json& ch = channels[channel];
@@ -809,6 +833,12 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                             // Figura V4 keyframes are consumed via animPosition(-x,y,z)/animRotation(-x,-y,z),
                             // which already maps raw Bedrock offsets into the mirrored static model space.
                             vec = vec3Value(vec, def);
+                            if (channel == "scale" && optLevel >= 2 && points.size() == 1 &&
+                                vec.is_array() && vec.size() == 3 && vec[0] == vec[1] && vec[1] == vec[2] &&
+                                (!val.is_object() || (!val.contains("pre") && !val.contains("post")))) {
+                                scaleUniCand = true;
+                                scaleRawExpr = vec[0].is_string() ? vec[0].get<std::string>() : vec[0].dump();
+                            }
                             json data = {
                                 {"x", scalarLua(vec[0], def, fullName + "." + bone + "." + channel)},
                                 {"y", scalarLua(vec[1], def, fullName + "." + bone + "." + channel)},
@@ -823,6 +853,18 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                             keyframes.push_back({{"name", ""}, {"uuid", makeUuid(fullName + bone + channel + std::to_string(pt.first))},
                                                 {"color", -1}, {"interpolation", interp}, {"catmullrom_interpolation", json::array()},
                                                 {"time", pt.first}, {"data_points", dataPoints}, {"channel", channel}});
+                        }
+                    }
+                    if (scaleUniCand) {
+                        int scaleCount = 0;
+                        json singleScaleKf;
+                        for (const auto& k : keyframes) if (k.value("channel", std::string()) == "scale") { ++scaleCount; singleScaleKf = k; }
+                        if (scaleCount == 1 && singleScaleKf.value("data_points", json::array()).size() == 1) {
+                            auto sr = compileMolang(scaleRawExpr, sem, lopts, MolangOutputMode::Expression);
+                            if (sr.ok() && sr.program.statements.size() == 1 && sr.program.statements[0] &&
+                                sr.program.statements[0]->kind == StmtKind::Expr && isBinaryScaleExpr(sr.program.statements[0]->rhs)) {
+                                pendingVis.push_back({boneUuids.at(bone), anim["uuid"].get<std::string>(), sr.lua});
+                            }
                         }
                     }
                     if (!keyframes.empty())
@@ -964,6 +1006,28 @@ AnimationConversionResult GeometryConverter::convertAnimations(
             std::string shortName = fullName.substr(fullName.find_last_of('.') == std::string::npos ? 0 : fullName.find_last_of('.') + 1);
             result.shortToFull.emplace(shortName, fullName);
             result.shortToFull.emplace(fullName, fullName);
+        }
+    }
+    if (visOut != nullptr && !pendingVis.empty()) {
+        std::map<std::string, int> countByBone;
+        for (const auto& p : pendingVis) countByBone[p.boneUuid]++;
+        std::map<std::string, size_t> animIdxByUuid;
+        for (size_t i = 0; i < result.animations.size(); ++i) animIdxByUuid[result.animations[i].value("uuid", std::string())] = i;
+        std::set<std::string> seen;
+        for (const auto& p : pendingVis) {
+            if (countByBone[p.boneUuid] != 1 || !seen.insert(p.boneUuid).second) continue;
+            auto ait = animIdxByUuid.find(p.animUuid);
+            if (ait == animIdxByUuid.end()) continue;
+            json& anims = result.animations[ait->second]["animators"][p.boneUuid]["keyframes"];
+            bool replaced = false;
+            for (auto& k : anims) {
+                if (k.value("channel", std::string()) == "scale" && k.value("data_points", json::array()).size() == 1) {
+                    k["data_points"] = json::array({json{{"x", 1}, {"y", 1}, {"z", 1}}});
+                    replaced = true;
+                    break;
+                }
+            }
+            if (replaced) visOut->push_back({p.boneUuid, p.luaExpr});
         }
     }
     applyConversionFidelityTags(result.diagnostics);

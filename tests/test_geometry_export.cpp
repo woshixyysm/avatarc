@@ -39,6 +39,16 @@ void testGeometry() {
     CHECK(nuv[2].get<double>() == nuv[0].get<double>() + 8 && nuv[3].get<double>() == nuv[1].get<double>() + 8);
 
     json directAnim = json::parse(R"({"animations":{"anim.direct":{"loop":true,"bones":{"body":{"scale":"v.roaming.cloth==0","position":{"0.0":0.0}}}}}})");
+    {
+        json bAnim = json::parse(R"JSON({"animations":{"a.vis":{"bones":{"body":{"scale":"v.roaming.cloth == 0"}}},"a.phys":{"bones":{"head":{"scale":"(1 - 0.002 * v.spring)"}}}}})JSON");
+        std::vector<ScaleVisibilityBinding> vis;
+        auto bc = conv.convertAnimations({bAnim}, g.boneUuids, false, 2, &vis);
+        CHECK(bc.ok() && vis.size() == 1);
+        CHECK(bc.animations[1]["animators"][g.boneUuids["body"]]["keyframes"][0]["data_points"][0]["x"] == 1);
+        CHECK(bc.animations[0]["animators"][g.boneUuids["head"]]["keyframes"][0]["data_points"][0]["x"].is_string());
+        auto bcNull = conv.convertAnimations({bAnim}, g.boneUuids, false, 2);
+        CHECK(bcNull.ok() && bcNull.animations[1]["animators"][g.boneUuids["body"]]["keyframes"][0]["data_points"][0]["x"].is_string());
+    }
     auto da = conv.convertAnimations({directAnim}, g.boneUuids, false);
     CHECK(da.ok());
     const json& danim = da.animations[0];

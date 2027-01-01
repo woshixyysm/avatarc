@@ -167,7 +167,8 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     auto animDocs = loadAnimationFiles(playerFiles, root, result.diagnostics);
     if (hasErrors(result.diagnostics)) return result;
     stripAccessoryAnimationTracks(animDocs, strippedBoneNames);
-    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel);
+    std::vector<ScaleVisibilityBinding> visBindings;
+    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel, &visBindings);
     result.diagnostics.insert(result.diagnostics.end(), animConv.diagnostics.begin(), animConv.diagnostics.end());
     geo.bbmodel["animations"] = animConv.animations;
     if (options.modelScale != 1.0) scaleFiguraBbmodel(geo.bbmodel, options.modelScale);
@@ -833,6 +834,49 @@ end
     if (options.includeActionWheel && modern && manifest.contains("properties")) {
         avatarLua += "local __wheel_setup = " + generateWheelLua(manifest["properties"], options.modelName, sem, lopts, result.diagnostics);
     }
+    {
+        std::map<std::string, std::vector<std::string>> uuidToPath;
+        std::function<void(const json&, std::vector<std::string>)> walkOut = [&](const json& node, std::vector<std::string> prefix) {
+            if (!node.is_object()) return;
+            std::vector<std::string> cur = prefix;
+            cur.push_back(node.value("name", std::string()));
+            if (node.contains("uuid") && node["uuid"].is_string()) uuidToPath[node["uuid"].get<std::string>()] = cur;
+            if (node.contains("children") && node["children"].is_array())
+                for (const auto& ch : node["children"]) walkOut(ch, cur);
+        };
+        for (const auto& g : geo.bbmodel["outliner"]) walkOut(g, {});
+        std::string visLua = "-- Edge-triggered visibility sync for uniform binary scale tracks (-O2+).\nlocal __ysm_vis_rules = {\n";
+        int ruleCount = 0;
+        for (const auto& b : visBindings) {
+            auto it = uuidToPath.find(b.boneUuid);
+            if (it == uuidToPath.end()) continue;
+            visLua += "  { path = {";
+            for (size_t i = 0; i < it->second.size(); ++i) { if (i) visLua += ", "; visLua += luaQuote(it->second[i]); }
+            visLua += " }, cond = function() return (" + b.luaExpr + ") end },\n";
+            ++ruleCount;
+        }
+        visLua += "}\nlocal __ysm_vis_last = {}\nfunction __ysm_sync_visibility()\n"
+                  "  if " + std::to_string(ruleCount) + " == 0 then return end\n"
+                  "  local root = models and (models.main or models[_G.__ysm_model_name])\n  if not root then return end\n"
+                  "  for i = 1, " + std::to_string(ruleCount) + " do\n"
+                  "    local r = __ysm_vis_rules[i]\n"
+                  "    if r.part == nil then\n"
+                  "      local cur = root\n"
+                  "      for j = 1, #r.path do if cur ~= nil then cur = cur[r.path[j]] end end\n"
+                  "      if cur ~= nil then r.part = cur else r.part = false end\n"
+                  "    end\n"
+                  "    local p = r.part\n"
+                  "    if p and type(p) ~= 'boolean' then\n"
+                  "      local ok, val = pcall(r.cond)\n"
+                  "      if ok then\n"
+                  "        local vis = (val == true) or ((tonumber(val) or 0) ~= 0)\n"
+                  "        if __ysm_vis_last[i] ~= vis then __ysm_vis_last[i] = vis; p:setVisible(vis) end\n"
+                  "      end\n"
+                  "    end\n"
+                  "  end\n"
+                  "end\n";
+        avatarLua += visLua;
+    }
     avatarLua += "function events.entity_init()\n";
     if (options.hideVanilla) {
         avatarLua += "  vanilla_model.PLAYER:setVisible(false);\n  vanilla_model.ARMOR:setVisible(false);\n";
@@ -849,7 +893,7 @@ end
     // Physics step and frame delta once per render pass; vanilla hiding/held-item visibility are event-driven, not per-frame pcall loops.
         std::string renderTail = "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  ";
     if (options.optLevel >= 2) renderTail += "_G.__ysm_rf = (rawget(_G, '__ysm_rf') or 0) + 1\n  ";
-    renderTail += "pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
+    renderTail += "  __ysm_sync_visibility()\n  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
     avatarLua += renderTail;
     std::filesystem::path outDir = options.outputDir.empty() ? (root / "figura_out") : options.outputDir;
     try {

@@ -21,6 +21,13 @@ struct GeometryOptions {
 // and position-channel keyframe coordinates (numeric values and Lua expressions). Rotations and UVs are unchanged.
 void scaleFiguraBbmodel(json& bbmodel, double factor);
 
+// Binary visibility-scale binding: a bone whose single-keyframe uniform 0/1 scale track was replaced by
+// constant scale=1 and is instead driven via edge-triggered part:setVisible in generated Lua.
+struct ScaleVisibilityBinding {
+    std::string boneUuid;
+    std::string luaExpr;
+};
+
 struct GeometryResult {
     json bbmodel;
     std::map<std::string, std::string> boneUuids;
@@ -48,7 +55,7 @@ public:
     AnimationConversionResult convertAnimations(
         const std::vector<json>& animationRoots,
         const std::map<std::string, std::string>& boneUuids,
-        bool strictMolang = false, int optLevel = 2) const;
+        bool strictMolang = false, int optLevel = 2, std::vector<ScaleVisibilityBinding>* visOut = nullptr) const;
 };
 
 } // namespace ysm2f
