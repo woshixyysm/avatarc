@@ -855,36 +855,73 @@ end
                 for (const auto& ch : node["children"]) walkOut(ch, cur);
         };
         for (const auto& g : geo.bbmodel["outliner"]) walkOut(g, {});
-        std::string visLua = "-- Edge-triggered visibility sync for uniform binary scale tracks (-O2+).\nlocal __ysm_vis_rules = {\n";
+        auto pathTbl = [&](const std::vector<std::string>& path) {
+            std::string out = "{";
+            for (size_t i = 0; i < path.size(); ++i) { if (i) out += ", "; out += luaQuote(path[i]); }
+            return out + "}";
+        };
+        std::set<std::string> condUuids;
+        std::string condRows;
         int ruleCount = 0;
         for (const auto& b : visBindings) {
             auto it = uuidToPath.find(b.boneUuid);
             if (it == uuidToPath.end()) continue;
-            visLua += "  { path = {";
-            for (size_t i = 0; i < it->second.size(); ++i) { if (i) visLua += ", "; visLua += luaQuote(it->second[i]); }
-            visLua += " }, cond = function() return (" + b.luaExpr + ") end },\n";
+            condUuids.insert(b.boneUuid);
+            condRows += "  { path = " + pathTbl(it->second) + ", cond = function() return (" + b.luaExpr + ") end },\n";
             ++ruleCount;
         }
-        visLua += "}\nlocal __ysm_vis_last = {}\nfunction __ysm_sync_visibility()\n"
-                  "  if " + std::to_string(ruleCount) + " == 0 then return end\n"
-                  "  local root = models and (models.main or models[_G.__ysm_model_name])\n  if not root then return end\n"
-                  "  for i = 1, " + std::to_string(ruleCount) + " do\n"
-                  "    local r = __ysm_vis_rules[i]\n"
-                  "    if r.part == nil then\n"
-                  "      local cur = root\n"
-                  "      for j = 1, #r.path do if cur ~= nil then cur = cur[r.path[j]] end end\n"
-                  "      if cur ~= nil then r.part = cur else r.part = false end\n"
-                  "    end\n"
-                  "    local p = r.part\n"
-                  "    if p and type(p) ~= 'boolean' then\n"
-                  "      local ok, val = pcall(r.cond)\n"
-                  "      if ok then\n"
-                  "        local vis = (val == true) or ((tonumber(val) or 0) ~= 0)\n"
-                  "        if __ysm_vis_last[i] ~= vis then __ysm_vis_last[i] = vis; p:setVisible(vis) end\n"
-                  "      end\n"
-                  "    end\n"
-                  "  end\n"
-                  "end\n";
+        // Generic zero-animScale culling for all other scale-animated bones: animations still tick animScale on
+        // invisible parts (AnimationPlayer has no visible check), so scale returning non-zero restores visibility.
+        std::set<std::string> scaleUuids;
+        for (const auto& a : geo.bbmodel.value("animations", json::array())) {
+            if (!a.is_object() || !a.contains("animators") || !a["animators"].is_object()) continue;
+            for (auto it = a["animators"].begin(); it != a["animators"].end(); ++it) {
+                if (it.key() == "effects" || !it.value().is_object() || !it.value().contains("keyframes")) continue;
+                bool hasScale = false;
+                for (const auto& k : it.value()["keyframes"]) if (k.value("channel", std::string()) == "scale") { hasScale = true; break; }
+                if (hasScale && !condUuids.count(it.key()) && uuidToPath.count(it.key())) scaleUuids.insert(it.key());
+            }
+        }
+        std::string zsRows;
+        for (const auto& u : scaleUuids) zsRows += "  { path = " + pathTbl(uuidToPath[u]) + " },\n";
+        int zsCount = static_cast<int>(scaleUuids.size());
+        std::string visLua = "-- Edge-triggered visibility sync (binary scale conditions + zero-animScale culling), per tick.\n"
+            "local __ysm_vis_rules = {\n" + condRows + "}\n"
+            "local __ysm_zs_rules = {\n" + zsRows + "}\n"
+            "local __ysm_vis_last = {}\n"
+            "local function __ysm_find_part(root, r)\n"
+            "  if r.part ~= nil then return r.part end\n"
+            "  local cur = root\n"
+            "  for j = 1, #r.path do if cur ~= nil then cur = cur[r.path[j]] end end\n"
+            "  if cur ~= nil then r.part = cur; return cur end\n"
+            "  r.part = false; return nil\n"
+            "end\n"
+            "function __ysm_sync_visibility()\n"
+            "  local root = models and (models.main or models[_G.__ysm_model_name])\n"
+            "  if not root then return end\n"
+            "  for i = 1, " + std::to_string(ruleCount) + " do\n"
+            "    local r = __ysm_vis_rules[i]\n"
+            "    local p = __ysm_find_part(root, r)\n"
+            "    if p then\n"
+            "      local ok, val = pcall(r.cond)\n"
+            "      if ok then\n"
+            "        local vis = (val == true) or ((tonumber(val) or 0) ~= 0)\n"
+            "        if __ysm_vis_last[i] ~= vis then __ysm_vis_last[i] = vis; p:setVisible(vis) end\n"
+            "      end\n"
+            "    end\n"
+            "  end\n"
+            "  for i = 1, " + std::to_string(zsCount) + " do\n"
+            "    local r = __ysm_zs_rules[i]\n"
+            "    local p = __ysm_find_part(root, r)\n"
+            "    if p then\n"
+            "      local s = p:getAnimScale()\n"
+            "      if s then\n"
+            "        local vis = not (math.abs(s.x or 1) < 0.001 and math.abs(s.y or 1) < 0.001 and math.abs(s.z or 1) < 0.001)\n"
+            "        if r.zlast ~= vis then r.zlast = vis; p:setVisible(vis) end\n"
+            "      end\n"
+            "    end\n"
+            "  end\n"
+            "end\n";
         avatarLua += visLua;
     }
     avatarLua += "function events.entity_init()\n";
