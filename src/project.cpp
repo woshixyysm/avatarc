@@ -289,35 +289,10 @@ __ysm_setup_head_limit()
 -- channels via setMatrix dirty=false), rigid root lift and uniform scale around shoulder pivot, and stable
 -- ParentType + FP hand-pass activation. Restores normal matrix recalculation and offsets on FP->TP transition.
 local __ysm_lift_attached = false
-local __ysm_fp_last_l, __ysm_fp_last_r = nil, nil
-local function __ysm_fp_hand_has_item(isLeftPass)
-  if not (player and player:isLoaded()) then return false end
-  local okL, lefty = pcall(function() return player:isLeftHanded() end)
-  lefty = (okL and lefty) and true or false
-  local useMain = (isLeftPass == lefty)
-  local okS, st = pcall(function() return player:getHeldItem(not useMain) end)
-  if not okS or not st then return false end
-  local okId, id = pcall(function() return st.id end)
-  id = okId and id or nil
-  return id ~= nil and id ~= 'minecraft:air'
-end
-local function __ysm_sync_fp_arm_pass()
-  -- Figura's renderLeftArm/renderRightArm flags FORCE rendering the arm pass even while holding an item.
-  -- Enable the override only for EMPTY hands in FP (pulls up the otherwise-skipped empty offhand pass);
-  -- leave it nil when holding an item or in TP so held items render without an overlapping forced arm.
-  local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
-  local fp = (okCam and camFp) and true or false
-  local lFlag = (fp and not __ysm_fp_hand_has_item(true)) and true or false
-  local rFlag = (fp and not __ysm_fp_hand_has_item(false)) and true or false
-  if __ysm_fp_last_l ~= lFlag then
-    __ysm_fp_last_l = lFlag
-    pcall(function() if lFlag then renderer:setRenderLeftArm(true) else renderer:setRenderLeftArm(nil) end end)
-  end
-  if __ysm_fp_last_r ~= rFlag then
-    __ysm_fp_last_r = rFlag
-    pcall(function() if rFlag then renderer:setRenderRightArm(true) else renderer:setRenderRightArm(nil) end end)
-  end
-end
+-- Do NOT force renderer.renderLeftArm/renderRightArm: those flags force-render the arm pass even while holding
+-- items or for an empty offhand. Leave them nil (native Figura/vanilla hand-pass scheduling: empty offhand stays
+-- unrendered; main-hand pass renders normally). Reset once here in case an older script left overrides behind.
+pcall(function() if renderer then renderer:setRenderLeftArm(nil); renderer:setRenderRightArm(nil) end end)
 local function __ysm_ensure_arm_clean()
   if __ysm_lift_attached then return end
   local root = models and (models.main or models[_G and _G.__ysm_model_name])
@@ -867,7 +842,7 @@ end
     // Physics step and frame delta once per render pass; vanilla hiding/held-item visibility are event-driven, not per-frame pcall loops.
         std::string renderTail = "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  ";
     if (options.optLevel >= 2) renderTail += "_G.__ysm_rf = (rawget(_G, '__ysm_rf') or 0) + 1\n  ";
-    renderTail += "  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\n  pcall(__ysm_ensure_arm_clean); __ysm_sync_fp_arm_pass()\nend\n\n";
+    renderTail += "  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\n  pcall(__ysm_ensure_arm_clean)\nend\n\n";
     avatarLua += renderTail;
     std::filesystem::path outDir = options.outputDir.empty() ? (root / "figura_out") : options.outputDir;
     try {
