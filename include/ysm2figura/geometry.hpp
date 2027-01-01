@@ -35,9 +35,18 @@ struct GeometryResult {
     bool ok() const { return !hasErrors(diagnostics); }
 };
 
+struct StaticBonePosition {
+    std::string boneUuid;
+    double x = 0, y = 0, z = 0; // Figura part-space setPos offset (x already negated to match animPosition)
+};
+
 struct AnimationConversionResult {
     json animations = json::array(); // Blockbench .bbmodel animation objects
     std::map<std::string, std::string> shortToFull; // controller short names -> .bbmodel animation names
+    // Constant single-keyframe position offsets that occur in only one animation: applied once via
+    // part:setPos rather than keyframes so pure static displacement (e.g. obfuscation restore offsets
+    // on parallel tracks) never claims whole parts in AnimationPlayer and masks pose animations.
+    std::vector<StaticBonePosition> staticPositions;
     std::vector<Diagnostic> diagnostics;
     bool ok() const { return !hasErrors(diagnostics); }
 };

@@ -851,7 +851,41 @@ end
             "end\n";
         avatarLua += visLua;
     }
+    if (!animConv.staticPositions.empty()) {
+        std::map<std::string, std::vector<std::string>> spPaths;
+        std::function<void(const json&, std::vector<std::string>)> walkSp = [&](const json& node, std::vector<std::string> prefix) {
+            if (!node.is_object()) return;
+            std::vector<std::string> cur = prefix;
+            cur.push_back(node.value("name", std::string()));
+            if (node.contains("uuid") && node["uuid"].is_string()) spPaths[node["uuid"].get<std::string>()] = cur;
+            if (node.contains("children") && node["children"].is_array()) for (const auto& ch : node["children"]) walkSp(ch, cur);
+        };
+        for (const auto& g : geo.bbmodel["outliner"]) walkSp(g, {});
+        std::string spLua = "local __ysm_static_pos = {\n";
+        for (const auto& sp : animConv.staticPositions) {
+            auto it = spPaths.find(sp.boneUuid);
+            if (it == spPaths.end()) continue;
+            spLua += "  { path = {";
+            for (size_t i = 0; i < it->second.size(); ++i) { if (i) spLua += ", "; spLua += luaQuote(it->second[i]); }
+            spLua += "}, pos = {" + std::to_string(sp.x * options.modelScale) + ", " + std::to_string(sp.y * options.modelScale) + ", " + std::to_string(sp.z * options.modelScale) + "} },\n";
+        }
+        spLua += R"LUA(}
+local function __ysm_apply_static_pos()
+  local root = models and (models.main or models[_G.__ysm_model_name])
+  if not root then return end
+  for i = 1, #__ysm_static_pos do
+    local r = __ysm_static_pos[i]
+    local cur = root
+    for j = 1, #r.path do if cur ~= nil then cur = cur[r.path[j]] end end
+    if cur ~= nil then pcall(function() cur:setPos(r.pos[1], r.pos[2], r.pos[3]) end) end
+  end
+end
+pcall(__ysm_apply_static_pos)
+)LUA";
+        avatarLua += spLua;
+    }
     avatarLua += "function events.entity_init()\n";
+    if (!animConv.staticPositions.empty()) avatarLua += "  pcall(__ysm_apply_static_pos)\n";
     if (options.hideVanilla) {
         avatarLua += "  vanilla_model.PLAYER:setVisible(false);\n  vanilla_model.ARMOR:setVisible(false);\n";
         if (!options.showCape) avatarLua += "  vanilla_model.CAPE:setVisible(false);\n";

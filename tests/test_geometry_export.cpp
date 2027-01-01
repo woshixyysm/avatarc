@@ -67,12 +67,23 @@ void testGeometry() {
             }
         }
         CHECK(foundZeroScale);
+        // Single-animation constant numeric position offsets become static setPos offsets (x negated
+        // like Figura's animPosition), not keyframes that would claim whole Part priority in Figura.
+        json pAnim = json::parse(R"JSON({"animations":{"a.restore":{"bones":{"head":{"position":[114, -132, 157]}}},"a.other":{"bones":{"body":{"position":{"0.0":[5,0,0],"1.0":[9,0,0]}}}}}})JSON");
+        auto pc = conv.convertAnimations({pAnim}, g.boneUuids, false, 2);
+        CHECK(pc.ok() && pc.staticPositions.size() == 1);
+        if (pc.staticPositions.size() == 1) {
+            CHECK(pc.staticPositions[0].boneUuid == g.boneUuids["head"]);
+            CHECK(std::abs(pc.staticPositions[0].x - (-114)) < 1e-6);
+            CHECK(std::abs(pc.staticPositions[0].y - (-132)) < 1e-6);
+            CHECK(std::abs(pc.staticPositions[0].z - 157) < 1e-6);
+        }
     }
     auto da = conv.convertAnimations({directAnim}, g.boneUuids, false);
     CHECK(da.ok());
     const json& danim = da.animations[0];
     CHECK(danim["length"].get<double>() == 1.0); // inferred non-zero length for constant t=0 tracks
-    CHECK(danim["animators"][g.boneUuids["body"]]["keyframes"].size() == 2); // direct string scale + scalar position
+    CHECK(danim["animators"][g.boneUuids["body"]]["keyframes"].size() == 1); // direct string scale only; constant scalar position moved to staticPositions
 
     json animDoc = json::parse(R"({
       "animations": {
