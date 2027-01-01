@@ -37,6 +37,14 @@ void testControllers() {
     CHECK(r.lua.find("__ysm_m[name] = a or false") == std::string::npos);
     CHECK(r.ir.is_array() && r.ir.size() == 2);
     {
+        ControllerCompileOptions o0 = opts; o0.optLevel = 0;
+        auto r0 = ControllerCompiler(o0).compile(cs);
+        CHECK(r0.ok() && r0.lua.find("tonumber(") != std::string::npos);
+        ControllerCompileOptions o3 = opts; o3.optLevel = 3;
+        auto r3 = ControllerCompiler(o3).compile(cs);
+        CHECK(r3.ok() && r3.lua.find("__slots[") == std::string::npos && r3.lua.find("__sync_slot(\"controller.b\"") != std::string::npos);
+    }
+    {
         json sRoot = json::parse(R"JSON({"animation_controllers":{"player.strict_x":{"initial_state":"a","states":{"a":{"animations":"anim_a","transitions":[{"b":"query.nonexistent_strict_probe_zz > 0"}]},"b":{"animations":"anim_a"}}}}})JSON");
         std::vector<Diagnostic> sd;
         auto scs = AnimationController::fromJson(sRoot, sd);

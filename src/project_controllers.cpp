@@ -198,6 +198,7 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
             }
         }
         co.strictMolang = options.strictMolang || options.strictQueries;
+        co.optLevel = options.optLevel;
         ctrlOut = ControllerCompiler(co).compile(controllers);
 
         diags.insert(diags.end(), ctrlOut.diagnostics.begin(), ctrlOut.diagnostics.end());
@@ -223,6 +224,7 @@ bool loadProjectMolangFunctions(const std::filesystem::path& root, const json& p
     sem.strictQueries = options.strictQueries || options.strictMolang;
     sem.strictMolang = options.strictMolang;
     LuaGenOptions lopts = queryLayer.luaOptions();
+    lopts.optLevel = options.optLevel;
 
     std::error_code fnEc;
     const bool fnDirIsDir = std::filesystem::is_directory(fnDir, fnEc);

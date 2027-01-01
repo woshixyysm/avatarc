@@ -77,6 +77,7 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     GeometryOptions geoOpts;
     geoOpts.modelName = options.modelName;
     geoOpts.strictMolang = options.strictMolang;
+    geoOpts.optLevel = options.optLevel;
     geoOpts.ffmpegExecutable = options.ffmpegExecutable;
 
     std::vector<std::filesystem::path> textures;
@@ -166,7 +167,7 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     auto animDocs = loadAnimationFiles(playerFiles, root, result.diagnostics);
     if (hasErrors(result.diagnostics)) return result;
     stripAccessoryAnimationTracks(animDocs, strippedBoneNames);
-    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang);
+    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel);
     result.diagnostics.insert(result.diagnostics.end(), animConv.diagnostics.begin(), animConv.diagnostics.end());
     geo.bbmodel["animations"] = animConv.animations;
 
@@ -188,6 +189,7 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     sem.strictQueries = options.strictQueries || options.strictMolang;
     sem.strictMolang = options.strictMolang;
     LuaGenOptions lopts = queryLayer.luaOptions();
+    lopts.optLevel = options.optLevel;
 
     std::string avatarLua;
     // Parallel head-pitch tracks (e.g. `-clamp(ysm.head_pitch) - (-q.head_y_rotation)`) are authored as
@@ -451,10 +453,9 @@ end
     avatarLua += "_G.__ysm_model_name = " + luaQuote(options.modelName) + "\n";
     avatarLua += R"LUA(-- Compatibility helpers (plain math and verified Figura state queries, no Molang interpreter).
 local function __num(v, d) return type(v) == 'number' and v or d end
-local __ysm_hy_frame, __ysm_hy_val = -1, 0
+)LUA";
+    if (options.optLevel >= 2) avatarLua += R"LUA(local __ysm_hy_frame, __ysm_hy_val = -1, 0
 function __ysm_head_yaw()
-  -- Cache once per render frame (keyframes can query head yaw dozens of times per frame); uncached when
-  -- called outside render lifecycle (e.g. init scripts where __ysm_rf is nil).
   local rf = rawget(_G, '__ysm_rf')
   if type(rf) == 'number' and rf == __ysm_hy_frame then return __ysm_hy_val end
   local res = 0
@@ -471,7 +472,19 @@ function __ysm_head_yaw()
   end
   if type(rf) == 'number' then __ysm_hy_frame = rf; __ysm_hy_val = res end
   return res
-end
+end)LUA";
+    else avatarLua += R"LUA(function __ysm_head_yaw()
+  if not (player and player:isLoaded()) then return 0 end
+  local dlt = _G.delta or 1
+  local r = player:getRot(dlt)
+  local by = player:getBodyYaw(dlt)
+  if not r then return 0 end
+  if by == nil then by = r.y or 0 end
+  local d = ((r.y or 0) - by + 180) % 360 - 180
+  if d > 85 then d = 85 elseif d < -85 then d = -85 end
+  return -d
+end)LUA";
+    avatarLua += R"LUA(
 function __ysm_bone_vec(kind, name)
   local root = models and models[_G.__ysm_model_name]
   local part = root and root[name]
@@ -635,7 +648,8 @@ function _G.__ysm_particle(...)
 end
 -- Fetch slot stack once per tick (cached via _G.__ysm._sc cleared at start of each controller tick).
 -- Native Figura API: getHeldItem(false/true) and getItem(1..6); stacks fetched once per slot per tick.
-local function __ysm_slot_stack(kind, s)
+)LUA";
+    if (options.optLevel >= 1) avatarLua += R"LUA(local function __ysm_slot_stack(kind, s)
   local Y = _G.__ysm
   Y._sc = Y._sc or {}
   local ckey = (kind == 'use' and 'u:' or 'h:') .. s
@@ -671,6 +685,24 @@ function __ysm_ctrl_item(kind, slot, pattern)
   return res
 end
 )LUA";
+    else avatarLua += R"LUA(local function __ysm_slot_stack(kind, s)
+  if kind == 'use' then
+    if not player:isUsingItem() then return nil end
+    local stack = player:getActiveItem()
+    if (not stack or stack.id == nil or stack.id == 'minecraft:air') and s == 'offhand' then stack = player:getHeldItem(true) end
+    return stack
+  elseif s == 'mainhand' then return player:getHeldItem(false)
+  elseif s == 'offhand' then return player:getHeldItem(true)
+  else return player:getItem(__slot_index(s)) end
+end
+function __ysm_ctrl_item(kind, slot, pattern)
+  if not player:isLoaded() then return 0 end
+  kind = tostring(kind or 'hold')
+  if kind == 'ride' then return 0 end
+  return __item_matches(__ysm_slot_stack(kind, tostring(slot or 'mainhand')), pattern)
+end
+)LUA";
+
     avatarLua += R"LUA(function __ysm_update_ysm_state()
   local S = _G.__ysm_ysm_state or {}; _G.__ysm_ysm_state = S
   if not (player and player:isLoaded()) then return end
@@ -697,8 +729,9 @@ local function __update_ctrl_state()
   __ysm_update_ysm_state()
   -- Clear per-tick item/match memoization once per tick (shared by all controllers evaluated this tick).
   local Y = _G.__ysm
-  Y._sc = {}; Y._mc = {}
-  local C = _G.__ysm_ctrl
+)LUA";
+    if (options.optLevel >= 1) avatarLua += "  Y._sc = {}; Y._mc = {}\n";
+    avatarLua += R"LUA(  local C = _G.__ysm_ctrl
   if not player:isLoaded() then return end
   local ground = player:isOnGround() and true or false
   local sprint = player:isSprinting() and true or false
@@ -719,13 +752,15 @@ local function __update_ctrl_state()
   local moving = prevMoving and (hspeed > 0.012) or (hspeed > 0.035)
   _G.__ysm_moving_flag = moving
   local flyAbil = false
-  -- getNbt() serializes the entire entity (saveWithoutId + NbtToLua): refresh at most once per 5 ticks
-  -- instead of every tick (flying state propagates within <=0.25s; HurtTime window is still sampled repeatedly).
+)LUA";
+    if (options.optLevel >= 3) avatarLua += R"LUA(  -- -O3: cache full-entity NBT serialization for 5 ticks (fly/attacked tolerate <=0.25s staleness).
   local nt = (Y._nt or 0) + 1
   Y._nt = nt
   local nbt = Y._nbt
   if nbt == nil or nt % 5 == 1 then nbt = player:getNbt(); Y._nbt = nbt end
-  if type(nbt) == 'table' and type(nbt.abilities) == 'table' then
+)LUA";
+    else avatarLua += "  local nbt = player:getNbt()\n";
+    avatarLua += R"LUA(  if type(nbt) == 'table' and type(nbt.abilities) == 'table' then
     local fl = nbt.abilities.flying
     flyAbil = (fl == true or tonumber(fl) == 1)
   end
@@ -811,7 +846,10 @@ end
     if (!ctrlOut.lua.empty()) avatarLua += "  __fsm.tick(0.05, 1)\n";
     else avatarLua += "  _G.__ysm.time = (_G.__ysm.time or 0) + 0.05\n";
     // Physics step and frame delta once per render pass; vanilla hiding/held-item visibility are event-driven, not per-frame pcall loops.
-    avatarLua += "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  _G.__ysm_rf = (rawget(_G, '__ysm_rf') or 0) + 1\n  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
+        std::string renderTail = "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  ";
+    if (options.optLevel >= 2) renderTail += "_G.__ysm_rf = (rawget(_G, '__ysm_rf') or 0) + 1\n  ";
+    renderTail += "pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
+    avatarLua += renderTail;
     std::filesystem::path outDir = options.outputDir.empty() ? (root / "figura_out") : options.outputDir;
     try {
         std::filesystem::create_directories(outDir);

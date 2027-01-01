@@ -7,6 +7,17 @@ General notes:
 - Input YSM models may be unpacked folders (`ysm.json` modern spec-2 or legacy `main.json`). `.ysm` packed archives are not unpacked internally unless they are plain ZIPs handled by the model loader — check `src/project_paths.cpp` and unpack archives first when in doubt.
 - Only WebP/AVIF textures require `ffmpeg` (compile time only, never invoked by the generated avatar). Pass `--ffmpeg <path>` if ffmpeg is not on `PATH`.
 
+### Optimization levels (`-O0` … `-O3`)
+
+The Lua-generating subcommands (`compile`/`y2f`, `molang`, `geometry`, `controller`) accept `-O0`, `-O1`, `-O2`, `-O3`, the long form `--opt-level <0-3>`, or the lowercase alias `-o0` … `-o3` (exact 3-character token only — `-o out` still selects the output directory). Levels are validated to `0..3` (out-of-range values are CLI errors). **Default is `-O2`.**
+
+| Level | Enabled passes (cumulative) | Semantics / trade-off |
+| --- | --- | --- |
+| `-O0` | None: classic `tonumber(...)` numeric wrappers, classic `~= 0` Molang truthiness conditions, explicit `if/else` IIFE ternaries, fresh per-call stack/NBT/head-yaw queries, controller `__slots` shared dispatch | Unoptimized reference output for debugging and semantic A/B comparison. |
+| `-O1` | Local compile-time simplification: shortest round-trip numeric literals, skip `tonumber` on provably numeric operands, direct native-boolean `emitCondition` | Pure local simplifications; ternaries still use explicit `if` blocks and runtime queries are not cached across calls. |
+| `-O2` *(default)* | `-O1` + closure-free short-circuit lowering of provably numeric ternaries (`cond and (A) or (B)`), same-tick item stack / match memoization (`_sc`/`_mc`), same-render-frame `__ysm_head_yaw()` memoization via `_G.__ysm_rf`, compact controller `__slots` weight closures | **Zero cross-tick or cross-frame staleness**: caches only hold values that cannot change within the same tick/render pass. |
+| `-O3` | `-O2` + inline controller slot weights directly into `__enter_fn`/`__tick_fn` (removes per-slot `__slots` closure calls and `ipairs` dispatch, drops `__slots` tables, enlarges generated Lua) + 5-tick cached `player:getNbt()` (`fly`/`attacked` share one cached snapshot refreshed every 5 ticks) | Classic size-for-speed inlining plus an explicit, small cross-tick cache latency (≤0.25 s) on `fly`/`attacked`. |
+
 ## Commands overview
 
 | Subcommand | Purpose |

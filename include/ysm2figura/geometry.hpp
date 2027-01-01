@@ -14,6 +14,7 @@ struct GeometryOptions {
     std::vector<std::filesystem::path> textures; // embedded as PNG data URIs in the .bbmodel
     bool strictMolang = false; // animation keyframes often use GeckoLib/YSM query names
     std::string ffmpegExecutable = "ffmpeg"; // compile-time conversion of WebP/AVIF/etc. into real PNG
+    int optLevel = 2; // Lua keyframe optimization tier (-O0..-O3)
 };
 
 struct GeometryResult {
@@ -43,7 +44,7 @@ public:
     AnimationConversionResult convertAnimations(
         const std::vector<json>& animationRoots,
         const std::map<std::string, std::string>& boneUuids,
-        bool strictMolang = false) const;
+        bool strictMolang = false, int optLevel = 2) const;
 };
 
 } // namespace ysm2f

@@ -77,10 +77,11 @@ const std::map<std::string, BuiltinInfo>& mathBuiltins() {
     return fns;
 }
 
-std::string numberToString(double v) {
+std::string numberToString(double v, bool compact = true) {
     if (std::isfinite(v) && std::floor(v) == v && std::abs(v) < 1e15)
         return std::to_string(static_cast<long long>(v));
     if (!std::isfinite(v)) return "0";
+    if (!compact) { std::ostringstream os; os << std::setprecision(17) << v; return os.str(); }
     // Shortest round-trip decimal (15..17 significant digits): avoids strings like 0.29999999999999999
     // without losing the exact double value.
     char buf[64];
@@ -625,6 +626,7 @@ LuaGenerator::LuaGenerator(LuaGenOptions options) : options_(std::move(options))
 std::string LuaGenerator::normalizeName(const std::string& raw) const { return raw; }
 
 std::string LuaGenerator::emitCondition(const ExprPtr& e) {
+    if (options_.optLevel <= 0) return "(((" + emit(e) + ") or 0) ~= 0)";
     // Produce a native Lua boolean expression for `if`/`while`/logical contexts. Recursing directly
     // into sub-conditions avoids wrapping every &&/||/comparison operand in `and 1 or 0` + `~= 0` again,
     // which used to cause quadratic string growth and repeated parenthesization. Each leaf is still
@@ -958,7 +960,7 @@ std::string LuaGenerator::emitCall(const ExprPtr& e) {
 std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
     if (!e) return "0";
     switch (e->kind) {
-        case ExprKind::Number: return numberToString(e->number);
+        case ExprKind::Number: return numberToString(e->number, options_.optLevel >= 1);
         case ExprKind::String: return luaQuote(e->text);
         case ExprKind::Identifier: {
             if (e->text == "true") return "1";
@@ -981,8 +983,10 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
         }
         case ExprKind::Unary: {
             std::string sub = emit(e->children[0], 6);
-            if (e->text == "!") return "(" + emitCondition(e) + " and 1 or 0)";
-            if (e->text == "-") return isKnownNumeric(e->children[0]) ? "(-" + sub + ")" : "(-(tonumber(" + sub + ") or 0))";
+            if (e->text == "!") return options_.optLevel <= 0
+                ? "((not " + emitCondition(e->children[0]) + ") and 1 or 0)"
+                : "(" + emitCondition(e) + " and 1 or 0)";
+            if (e->text == "-") return (options_.optLevel >= 1 && isKnownNumeric(e->children[0])) ? "(-" + sub + ")" : "(-(tonumber(" + sub + ") or 0))";
             return "(" + sub + ")"; // Lua 5.2 has no unary '+' operator
         }
         case ExprKind::Binary: {
@@ -1004,14 +1008,20 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
             }
             if (e->text == "->") return "(function() local __lhs = (" + emit(e->children[0]) + "); if type(__lhs) ~= \"number\" or __lhs == 0 then return 0 end; return (" + emit(e->children[1]) + ") or 0 end)()";
             int prec = luaPrecedence(e->text);
-            if (e->text == "&&" || e->text == "||") return "(" + emitCondition(e) + " and 1 or 0)";
+            if (e->text == "&&" || e->text == "||") {
+                if (options_.optLevel <= 0) {
+                    const char* joiner = (e->text == "&&") ? " and " : " or ";
+                    return "(((" + emitCondition(e->children[0]) + ") " + joiner + " (" + emitCondition(e->children[1]) + ")) and 1 or 0)";
+                }
+                return "(" + emitCondition(e) + " and 1 or 0)";
+            }
             std::string op = e->text == "**" ? "^" : (e->text == "!=" ? "~=" : e->text);
             bool relational = e->text == "<" || e->text == ">" || e->text == "<=" || e->text == ">=";
             std::string l = emit(e->children[0], prec);
             std::string r = emit(e->children[1], prec + (e->text == "**" ? 0 : 1));
             if (relational || (e->text != "==" && e->text != "!=")) {
-                if (!isKnownNumeric(e->children[0])) l = "(tonumber(" + l + ") or 0)";
-                if (!isKnownNumeric(e->children[1])) r = "(tonumber(" + r + ") or 0)";
+                if (options_.optLevel < 1 || !isKnownNumeric(e->children[0])) l = "(tonumber(" + l + ") or 0)";
+                if (options_.optLevel < 1 || !isKnownNumeric(e->children[1])) r = "(tonumber(" + r + ") or 0)";
             }
             std::string s = "(" + l + " " + op + " " + r + ")";
             if (relational || e->text == "==" || e->text == "!=")
@@ -1025,7 +1035,7 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
                     : "  local _ = " + emit(e->children[1]) + ";\n";
                 return "(function() if " + emitCondition(e->children[0]) + " then\n" + body + "end; return 0 end)()";
             }
-            if (isKnownNumeric(e->children[1]) && isKnownNumeric(e->children[2])) {
+            if (options_.optLevel >= 2 && isKnownNumeric(e->children[1]) && isKnownNumeric(e->children[2])) {
                 return "(" + emitCondition(e->children[0]) + " and (" + emit(e->children[1]) + ") or (" + emit(e->children[2]) + "))";
             }
             return "(function() if " + emitCondition(e->children[0]) + " then\n" + emitBranch(e->children[1]) + "else\n" + emitBranch(e->children[2]) + "end end)()";

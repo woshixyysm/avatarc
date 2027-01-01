@@ -160,6 +160,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
     sem.strictQueries = options_.strictMolang;
     sem.strictMolang = options_.strictMolang;
     LuaGenOptions lopts = queries.luaOptions();
+    lopts.optLevel = options_.optLevel;
 
     auto compileExpr = [&](const std::string& mol, const std::string& where) -> std::string {
         auto r = compileMolang(mol, sem, lopts, MolangOutputMode::Expression);
@@ -292,31 +293,48 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
             "    it0.w = w0\n"
             "    if __trans_factor(cid) >= 1 then it0.from = w0 end\n"
             "  end\n"
-            "end\n"
-            "local function __apply_slots(cid, key, t, delta)\n"
-            "  for _, s in ipairs(__slots[key] or {}) do __sync_slot(cid, __get_anim(s.n), s.w(t, delta), s.p, s.z) end\n"
             "end\n";
+    if (options_.optLevel < 3) {
+        lua << "local function __apply_slots(cid, key, t, delta)\n"
+               "  for _, s in ipairs(__slots[key] or {}) do __sync_slot(cid, __get_anim(s.n), s.w(t, delta), s.p, s.z) end\n"
+               "end\n";
+    }
     // Compile each slot weight expression ONCE into a closure parameterised on (t, delta) and share it
     // between enter and tick. This also removes write-only state tables (__state_anim_names/__slot_n/etc.).
     for (const auto& c : controllers) {
         for (const auto& sn : c.stateOrder) {
             const auto& s = c.states.at(sn);
             std::string key = luaQuote(c.id + "\n" + sn);
-            lua << "__slots[" << key << "] = {";
-            for (std::size_t ai = 0; ai < s.animations.size(); ++ai) {
-                const auto& a = s.animations[ai];
-                if (ai) lua << ", ";
-                lua << "{n = " << luaQuote(a.animation) << ", p = " << (controllerPriority(c.id) + a.priority)
-                    << ", z = " << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false")
-                    << ", w = function(t, delta) return __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << ") end}";
+            const bool inlineSlots = options_.optLevel >= 3;
+            if (!inlineSlots) {
+                lua << "__slots[" << key << "] = {";
+                for (std::size_t ai = 0; ai < s.animations.size(); ++ai) {
+                    const auto& a = s.animations[ai];
+                    if (ai) lua << ", ";
+                    lua << "{n = " << luaQuote(a.animation) << ", p = " << (controllerPriority(c.id) + a.priority)
+                        << ", z = " << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false")
+                        << ", w = function(t, delta) return __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << ") end}";
+                }
+                lua << "}\n";
             }
-            lua << "}\n";
+            auto emitInlineSlots = [&]() {
+                for (const auto& a : s.animations) {
+                    lua << "  do local a = __get_anim(" << luaQuote(a.animation) << "); __sync_slot(" << luaQuote(c.id)
+                        << ", a, __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << "), "
+                        << (controllerPriority(c.id) + a.priority) << ", "
+                        << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false") << ") end\n";
+                }
+            };
             lua << "__enter_fn[" << key << "] = function()\n";
             lua << "  local t = {}\n  __watch[" << luaQuote(c.id) << "] = {}\n";
             for (const auto& script : s.onEntry) lua << "  " << compileChunk(script, c.id + "." + sn + ".on_entry");
-            lua << "  __apply_slots(" << luaQuote(c.id) << ", " << key << ", t, 0)\nend\n";
+            if (inlineSlots) { lua << "  local delta = 0\n"; emitInlineSlots(); }
+            else lua << "  __apply_slots(" << luaQuote(c.id) << ", " << key << ", t, 0)\n";
+            lua << "end\n";
             lua << "__tick_fn[" << key << "] = function(dt)\n";
-            lua << "  local t = {}\n  local delta = dt * 20\n  __apply_slots(" << luaQuote(c.id) << ", " << key << ", t, delta)\n";
+            lua << "  local t = {}\n  local delta = dt * 20\n";
+            if (inlineSlots) emitInlineSlots();
+            else lua << "  __apply_slots(" << luaQuote(c.id) << ", " << key << ", t, delta)\n";
             for (const auto& tr : s.transitions) {
                 lua << "  if __can_switch_to(" << luaQuote(c.id) << ", " << luaQuote(tr.target) << ") and "
                     << compileCond(tr.condition, c.id + "." + sn) << " then __switch("

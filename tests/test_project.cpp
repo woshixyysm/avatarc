@@ -71,7 +71,9 @@ void testProject() {
     CHECK(mainLua.find("function __ysm_head_yaw") != std::string::npos);
     CHECK(mainLua.find("__ysm_rf") != std::string::npos);
     CHECK(mainLua.find("player:getPose():lower() == 'sleeping'") != std::string::npos);
-    CHECK(mainLua.find("nt % 5 == 1") != std::string::npos);
+    // Default tier is -O2: per-tick NBT stays fresh (5-tick NBT cache is an opt-in -O3 pass).
+    CHECK(mainLua.find("nt % 5 == 1") == std::string::npos);
+    CHECK(mainLua.find("local nbt = player:getNbt()") != std::string::npos);
     CHECK(mainLua.find("__ysm_setup_head_limit") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_walk_arms = true") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_arm_lift = 6") != std::string::npos);

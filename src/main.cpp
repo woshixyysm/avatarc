@@ -86,6 +86,13 @@ static int runMain(int argc, char** argv) {
     bool noPreserveFile = false;
     compileCmd->add_flag("--no-preserve-file", noPreserveFile, "Do not write/embed ysm_preserve.json for round-trip preservation");
     compileCmd->add_flag("--no-metadata-inherit", noMetadataInherit, "Write an empty avatar.json instead of inheriting YesFigura-style card/owner metadata from ysm.json");
+    int optLevel = 2;
+    auto addOptLevel = [&optLevel](CLI::App* c) {
+        c->add_option("-O,--opt-level", optLevel,
+                      "Lua codegen optimization tier: 0=no opt (debug reference), 1=local constant fold/cond simplify, 2(default)=+closure-free numeric ternary & same-tick/frame memoization, 3=+controller weight inlining & 5-tick NBT cache")
+            ->default_val(2)->check(CLI::Range(0, 3));
+    };
+    addOptLevel(compileCmd);
 
     // 2. Standalone Molang compiler (lex/parse/semantic/Lua)
     auto* molCmd = app.add_subcommand("molang", "Compile a Molang expression or script directly to Lua");
@@ -98,6 +105,7 @@ static int runMain(int argc, char** argv) {
     molCmd->add_flag("--strict-molang", molStrictMolang, "Reject lossy constructs such as Actor Reference '->' degradation");
     molCmd->add_option("-o,--output", molOut, "Write Lua output to file instead of stdout");
     molCmd->add_option("--emit-ir", irOut, "Write typed AST JSON IR to this file");
+    addOptLevel(molCmd);
 
     // 3. Standalone Bedrock geometry/animation -> .bbmodel
     auto* geoCmd = app.add_subcommand("geometry", "Convert Bedrock geometry and optional animations to a Figura .bbmodel");
@@ -112,6 +120,7 @@ static int runMain(int argc, char** argv) {
     geoCmd->add_option("--model-name", geoModel, "Model name")->default_val("main");
     geoCmd->add_flag("--strict-molang", geoStrict, "Fail on unmapped keyframe Molang queries");
     geoCmd->add_option("--ffmpeg", geoFfmpeg, "ffmpeg executable for non-PNG texture transcoding")->default_val("ffmpeg");
+    addOptLevel(geoCmd);
 
     // 4. Standalone animation controller JSON -> Lua state machine
     auto* ctrlCmd = app.add_subcommand("controller", "Compile Bedrock/YSM animation_controllers JSON to a native Lua state machine");
@@ -123,6 +132,7 @@ static int runMain(int argc, char** argv) {
     ctrlCmd->add_option("--model-name", ctrlModel, "Model name under Figura's animations global")->default_val("main");
     ctrlCmd->add_option("--emit-ir", ctrlIr, "Write controller IR JSON to this path");
     ctrlCmd->add_flag("--strict-molang", ctrlStrict, "Fail on unknown query names");
+    addOptLevel(ctrlCmd);
 
     // 5. Figura .bbmodel -> legacy Bedrock/YSM geometry JSON (geometry:1.12.0 per Microsoft schema)
     std::string tbIn, tbOut, tbFormat = "1.12.0", tbName, tbFfmpeg = "ffmpeg";
@@ -186,6 +196,7 @@ static int runMain(int argc, char** argv) {
     y2fShort->add_option("--first-person-arm-scale", firstPersonArmScale, "First-person arm uniform scale (default 1)");
     y2fShort->add_flag("--first-person-arm-model", firstPersonArmModel, "Dedicated first-person arm model (FP only)");
     y2fShort->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Disable model arm sway in first person (keep swing)");
+    addOptLevel(y2fShort);
 
     std::string gmIn, gmOut, gmTo = "fig", gmTex, gmName;
     auto addGenericModelOpts = [&](const std::string& cmdName, const std::string& desc) -> CLI::App* {
@@ -277,7 +288,22 @@ static int runMain(int argc, char** argv) {
     prCmd->add_option("--cell-w", prCellW, "Per-skin render width")->default_val(420);
     prCmd->add_option("--cell-h", prCellH, "Per-skin render height")->default_val(600);
 
-    CLI11_PARSE(app, argc, argv);
+    // Accept lowercase `-o0`..`-o3` (and reject `-o4`.. as invalid opt level rather than silently treating as output dir "4")
+    // by rewriting standalone `-o<digit>` / `-O<digit>` tokens to canonical `-O<digit>`. `-o <dir>` stays untouched.
+    std::vector<std::string> normStorage;
+    normStorage.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a.size() == 3 && a[0] == '-' && (a[1] == 'o' || a[1] == 'O') && a[2] >= '0' && a[2] <= '9')
+            a = std::string("-O") + a[2];
+        normStorage.push_back(std::move(a));
+    }
+    std::vector<char*> normPtrs;
+    normPtrs.reserve(normStorage.size());
+    for (auto& a : normStorage) normPtrs.push_back(a.data());
+    int normArgc = static_cast<int>(normPtrs.size());
+    char** normArgv = normPtrs.data();
+    CLI11_PARSE(app, normArgc, normArgv);
 
     try {
         if (compileCmd->parsed() || y2fShort->parsed()) {
@@ -298,6 +324,7 @@ static int runMain(int argc, char** argv) {
     opts.inheritMetadata = !noMetadataInherit;
             opts.stripAccessoryRegex = stripAccessoryRegex;
             opts.emitPreserveMeta = !noPreserveFile;
+            opts.optLevel = optLevel;
             auto r = ProjectCompiler().compile(opts);
             printDiagnostics(r.diagnostics);
             if (!r.ok()) return 1;
@@ -311,25 +338,27 @@ static int runMain(int argc, char** argv) {
             QueryLayer q(strictQ);
             auto semOpts = q.semanticOptions();
             semOpts.strictMolang = molStrictMolang;
-            auto r = compileMolang(src, semOpts, q.luaOptions(),
+            LuaGenOptions molLopts = q.luaOptions();
+            molLopts.optLevel = optLevel;
+            auto r = compileMolang(src, semOpts, molLopts,
                                    molMode == "expr" ? MolangOutputMode::Expression : MolangOutputMode::StatementBlock);
             printDiagnostics(r.diagnostics);
             if (!r.ok()) return 1;
             if (!irOut.empty()) writeOut(utf8Path(irOut), programToJson(r.program).dump(2));
             std::string lua = r.lua;
-            if (molMode == "chunk") { LuaGenerator gen(q.luaOptions()); lua = gen.generateChunk(r.program); }
+            if (molMode == "chunk") { LuaGenerator gen(molLopts); lua = gen.generateChunk(r.program); }
             writeOut(utf8Path(molOut), lua);
             return 0;
         }
         if (geoCmd->parsed()) {
             GeometryConverter conv;
-            GeometryOptions opts; opts.modelName = geoModel; opts.strictMolang = geoStrict; opts.ffmpegExecutable = geoFfmpeg;
+            GeometryOptions opts; opts.modelName = geoModel; opts.strictMolang = geoStrict; opts.ffmpegExecutable = geoFfmpeg; opts.optLevel = optLevel;
             for (const auto& t : geoTex) opts.textures.push_back(utf8Path(t));
             auto r = conv.convert(ProjectCompiler::loadJsonFile(utf8Path(geoIn)), opts);
             if (!geoAnims.empty()) {
                 std::vector<json> docs;
                 for (const auto& p : geoAnims) docs.push_back(ProjectCompiler::loadJsonFile(utf8Path(p)));
-                auto a = conv.convertAnimations(docs, r.boneUuids, geoStrict);
+                auto a = conv.convertAnimations(docs, r.boneUuids, geoStrict, opts.optLevel);
                 r.bbmodel["animations"] = a.animations;
                 r.diagnostics.insert(r.diagnostics.end(), a.diagnostics.begin(), a.diagnostics.end());
             }
@@ -341,7 +370,7 @@ static int runMain(int argc, char** argv) {
         if (ctrlCmd->parsed()) {
             std::vector<Diagnostic> diags;
             auto cs = AnimationController::fromJson(ProjectCompiler::loadJsonFile(utf8Path(ctrlIn)), diags);
-            ControllerCompileOptions opts; opts.modelName = ctrlModel; opts.strictMolang = ctrlStrict;
+            ControllerCompileOptions opts; opts.modelName = ctrlModel; opts.strictMolang = ctrlStrict; opts.optLevel = optLevel;
             auto r = ControllerCompiler(opts).compile(cs);
             diags.insert(diags.end(), r.diagnostics.begin(), r.diagnostics.end());
             printDiagnostics(diags, ctrlIn);

@@ -32,6 +32,7 @@ struct ProjectOptions {
     bool includeActionWheel = true;
     bool inheritMetadata = true;
     std::string stripAccessoryRegex;
+    int optLevel = 2; // Lua codegen optimization tier (-O0..-O3)
 };
 
 struct ProjectResult {

@@ -46,6 +46,7 @@ struct ControllerCompileOptions {
     std::map<std::string, std::string> shortNames; // Molang short name -> full animation name in .bbmodel
     std::set<std::string> zeroBoneAnims; // animation names with zero bone tracks (pose placeholders)
     bool strictMolang = true;
+    int optLevel = 2; // Lua codegen optimization tier (-O0..-O3)
 };
 
 struct ControllerCompileResult {

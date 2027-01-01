@@ -262,6 +262,17 @@ void testReview6Boundaries() {
         CHECK(tc.ok() && tc.lua.find("tonumber") == std::string::npos && tc.lua.find("0.3") != std::string::npos && tc.lua.find("0.299999") == std::string::npos);
         auto tv = compileMolang("v.a * 2");
         CHECK(tv.ok() && tv.lua.find("tonumber(") != std::string::npos);
+        // Optimization tiers: O0 keeps classic wrappers and IIFE ternaries; O1 folds constants but keeps if-then IIFE.
+        LuaGenOptions g0; g0.optLevel = 0;
+        auto t0 = compileMolang("v.a > 0 ? 1 + 2 : 3 * 4", {}, g0);
+        CHECK(t0.ok() && t0.lua.find("(function()") != std::string::npos && t0.lua.find("tonumber(") != std::string::npos);
+        auto l0 = compileMolang("!(v.a && v.b) || v.c == 0", {}, g0);
+        CHECK(l0.ok() && l0.lua.find("~= 0") != std::string::npos);
+        LuaGenOptions g1; g1.optLevel = 1;
+        auto t1 = compileMolang("(1 + 2) * (0.3 - 0.1)", {}, g1);
+        CHECK(t1.ok() && t1.lua.find("tonumber") == std::string::npos);
+        auto t1t = compileMolang("v.a > 0 ? 1 + 2 : 3 * 4", {}, g1);
+        CHECK(t1t.ok() && t1t.lua.find("(function()") != std::string::npos);
     }
     {
         json root = json::parse(R"({"animation_controllers":{"player.t":{"initial_state":"s0","states":{"s0":{"animations":"a","blend_transition":-5},"s1":{"animations":"a","blend_transition":0}}}}})");

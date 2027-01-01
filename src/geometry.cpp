@@ -666,13 +666,14 @@ GeometryResult GeometryConverter::convert(const json& bedrockGeometry, const Geo
 AnimationConversionResult GeometryConverter::convertAnimations(
     const std::vector<json>& animationRoots,
     const std::map<std::string, std::string>& boneUuids,
-    bool strictMolang) const {
+    bool strictMolang, int optLevel) const {
     AnimationConversionResult result;
     QueryLayer queries(!strictMolang);
     SemanticOptions sem = queries.semanticOptions();
     sem.strictQueries = strictMolang;
     sem.strictMolang = strictMolang;
     LuaGenOptions lopts = queries.luaOptions();
+    lopts.optLevel = optLevel;
 
     auto scalarLua = [&](const json& v, double fallback, const std::string& ctx) -> std::string {
         if (v.is_number()) {

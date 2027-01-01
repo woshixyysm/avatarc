@@ -141,6 +141,8 @@ struct LuaGenOptions {
     std::function<std::optional<std::string>(const std::string&, const std::vector<ExprPtr>&)> resolveCall;
     std::string tempTable = "t";
     std::string variableTable = "v";
+    // Optimization tier (0=none, 1=local fold/cond, 2=+numeric ternary & same-tick/frame memo, 3=+aggressive inline/throttle).
+    int optLevel = 2;
 };
 
 class LuaGenerator {
