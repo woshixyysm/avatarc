@@ -170,6 +170,7 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel);
     result.diagnostics.insert(result.diagnostics.end(), animConv.diagnostics.begin(), animConv.diagnostics.end());
     geo.bbmodel["animations"] = animConv.animations;
+    if (options.modelScale != 1.0) scaleFiguraBbmodel(geo.bbmodel, options.modelScale);
 
     std::vector<AnimationController> controllers;
     ControllerCompileResult ctrlOut;

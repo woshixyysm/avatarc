@@ -25,8 +25,8 @@ void testMolang() {
         CHECK(a.lua.find("v[\"lefteyebrow\"]") != std::string::npos);
     }
     {
-        auto r = compileMolang("Math.Sin(90) + math.cos(0) * 2");
-        CHECK(r.ok()); CHECK(r.lua.find("math.rad(90)") != std::string::npos);
+        auto r = compileMolang("Math.Sin(v.angle) + math.cos(v.other) * 2");
+        CHECK(r.ok()); CHECK(r.lua.find("math.rad(") != std::string::npos);
         CHECK(r.lua.find("math.cos") != std::string::npos);
     }
     {
@@ -99,7 +99,7 @@ void testMolang() {
 void testMolangAuditSemantics() {
     // atan2 uses Lua 5.2 math.atan2(y, x)
     {
-        auto r = compileMolang("math.atan2(1, 0)");
+        auto r = compileMolang("math.atan2(v.y, v.x)");
         CHECK(r.ok() && r.lua.find("math.atan2(") != std::string::npos && r.lua.find("math.atan(") == std::string::npos);
     }
     // Bounce easing must not use old broken sine-abs formula; emits Penner curve marker
@@ -259,13 +259,19 @@ void testReview6Boundaries() {
         auto ts = compileMolang("v.a > 0 ? 'left' : 'right'");
         CHECK(ts.ok() && ts.lua.find("(function()") != std::string::npos && ts.lua.find("left") != std::string::npos);
         auto tc = compileMolang("(1 + 2) * (0.3 - 0.1)");
-        CHECK(tc.ok() && tc.lua.find("tonumber") == std::string::npos && tc.lua.find("0.3") != std::string::npos && tc.lua.find("0.299999") == std::string::npos);
+        CHECK(tc.ok() && tc.lua.find("tonumber") == std::string::npos && std::stod(tc.lua) > 0.59 && std::stod(tc.lua) < 0.61);
         auto tv = compileMolang("v.a * 2");
         CHECK(tv.ok() && tv.lua.find("tonumber(") != std::string::npos);
         // Optimization tiers: O0 keeps classic wrappers and IIFE ternaries; O1 folds constants but keeps if-then IIFE.
         LuaGenOptions g0; g0.optLevel = 0;
         auto t0 = compileMolang("v.a > 0 ? 1 + 2 : 3 * 4", {}, g0);
         CHECK(t0.ok() && t0.lua.find("(function()") != std::string::npos && t0.lua.find("tonumber(") != std::string::npos);
+        auto cf1 = compileMolang("math.sin(30) * 2 + math.sqrt(16)");
+        CHECK(cf1.ok() && cf1.lua.find("math.") == std::string::npos && cf1.lua.find("tonumber") == std::string::npos);
+        auto cf2 = compileMolang("0.5 + 0.5 > 0 ? 'yes' : 'no'");
+        CHECK(cf2.ok() && cf2.lua == "\"yes\"");
+        auto cfr = compileMolang("math.random(1, 2)");
+        CHECK(cfr.ok() && cfr.lua.find("math.random") != std::string::npos);
         auto l0 = compileMolang("!(v.a && v.b) || v.c == 0", {}, g0);
         CHECK(l0.ok() && l0.lua.find("~= 0") != std::string::npos);
         LuaGenOptions g1; g1.optLevel = 1;

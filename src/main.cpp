@@ -93,6 +93,9 @@ static int runMain(int argc, char** argv) {
             ->default_val(2)->check(CLI::Range(0, 3));
     };
     addOptLevel(compileCmd);
+    double modelScale = 1.0, geoScale = 1.0;
+    compileCmd->add_option("--model-scale", modelScale, "Uniform model scale factor applied to geometry, bone pivots, and position keyframes (default 1.0)")
+        ->default_val(1.0)->check(CLI::Range(0.01, 100.0));
 
     // 2. Standalone Molang compiler (lex/parse/semantic/Lua)
     auto* molCmd = app.add_subcommand("molang", "Compile a Molang expression or script directly to Lua");
@@ -121,6 +124,8 @@ static int runMain(int argc, char** argv) {
     geoCmd->add_flag("--strict-molang", geoStrict, "Fail on unmapped keyframe Molang queries");
     geoCmd->add_option("--ffmpeg", geoFfmpeg, "ffmpeg executable for non-PNG texture transcoding")->default_val("ffmpeg");
     addOptLevel(geoCmd);
+    geoCmd->add_option("--model-scale", geoScale, "Uniform model scale factor applied to geometry, bone pivots, and position keyframes (default 1.0)")
+        ->default_val(1.0)->check(CLI::Range(0.01, 100.0));
 
     // 4. Standalone animation controller JSON -> Lua state machine
     auto* ctrlCmd = app.add_subcommand("controller", "Compile Bedrock/YSM animation_controllers JSON to a native Lua state machine");
@@ -197,6 +202,8 @@ static int runMain(int argc, char** argv) {
     y2fShort->add_flag("--first-person-arm-model", firstPersonArmModel, "Dedicated first-person arm model (FP only)");
     y2fShort->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Disable model arm sway in first person (keep swing)");
     addOptLevel(y2fShort);
+    y2fShort->add_option("--model-scale", modelScale, "Uniform model scale factor (default 1.0)")
+        ->default_val(1.0)->check(CLI::Range(0.01, 100.0));
 
     std::string gmIn, gmOut, gmTo = "fig", gmTex, gmName;
     auto addGenericModelOpts = [&](const std::string& cmdName, const std::string& desc) -> CLI::App* {
@@ -325,6 +332,7 @@ static int runMain(int argc, char** argv) {
             opts.stripAccessoryRegex = stripAccessoryRegex;
             opts.emitPreserveMeta = !noPreserveFile;
             opts.optLevel = optLevel;
+            opts.modelScale = modelScale;
             auto r = ProjectCompiler().compile(opts);
             printDiagnostics(r.diagnostics);
             if (!r.ok()) return 1;
@@ -360,8 +368,10 @@ static int runMain(int argc, char** argv) {
                 for (const auto& p : geoAnims) docs.push_back(ProjectCompiler::loadJsonFile(utf8Path(p)));
                 auto a = conv.convertAnimations(docs, r.boneUuids, geoStrict, opts.optLevel);
                 r.bbmodel["animations"] = a.animations;
+                if (geoScale != 1.0) scaleFiguraBbmodel(r.bbmodel, geoScale);
                 r.diagnostics.insert(r.diagnostics.end(), a.diagnostics.begin(), a.diagnostics.end());
             }
+            if (geoScale != 1.0 && geoAnims.empty()) scaleFiguraBbmodel(r.bbmodel, geoScale);
             printDiagnostics(r.diagnostics, geoIn);
             if (!r.ok()) return 1;
             writeOut(utf8Path(geoOut), r.bbmodel.dump(2));

@@ -14,7 +14,7 @@ The Lua-generating subcommands (`compile`/`y2f`, `molang`, `geometry`, `controll
 | Level | Enabled passes (cumulative) | Semantics / trade-off |
 | --- | --- | --- |
 | `-O0` | None: classic `tonumber(...)` numeric wrappers, classic `~= 0` Molang truthiness conditions, explicit `if/else` IIFE ternaries, fresh per-call stack/NBT/head-yaw queries, controller `__slots` shared dispatch | Unoptimized reference output for debugging and semantic A/B comparison. |
-| `-O1` | Local compile-time simplification: shortest round-trip numeric literals, skip `tonumber` on provably numeric operands, direct native-boolean `emitCondition` | Pure local simplifications; ternaries still use explicit `if` blocks and runtime queries are not cached across calls. |
+| `-O1` | Local compile-time simplification: **pure compile-time evaluation (constant folding) of constant arithmetic/logical expressions and pure `math.*` calls** (exact runtime-equivalent degree-trig/floor-mod formulas, non-finite results left un-folded, `math.random`/`roll` never folded), constant-condition ternary branch selection, shortest round-trip numeric literals, skip `tonumber` on provably numeric operands, direct native-boolean `emitCondition` | Pure local simplifications; non-constant ternaries still use explicit `if` blocks and runtime queries are not cached across calls. |
 | `-O2` *(default)* | `-O1` + closure-free short-circuit lowering of provably numeric ternaries (`cond and (A) or (B)`), same-tick item stack / match memoization (`_sc`/`_mc`), same-render-frame `__ysm_head_yaw()` memoization via `_G.__ysm_rf`, compact controller `__slots` weight closures | **Zero cross-tick or cross-frame staleness**: caches only hold values that cannot change within the same tick/render pass. |
 | `-O3` | `-O2` + inline controller slot weights directly into `__enter_fn`/`__tick_fn` (removes per-slot `__slots` closure calls and `ipairs` dispatch, drops `__slots` tables, enlarges generated Lua) + 5-tick cached `player:getNbt()` (`fly`/`attacked` share one cached snapshot refreshed every 5 ticks) | Classic size-for-speed inlining plus an explicit, small cross-tick cache latency (≤0.25 s) on `fly`/`attacked`. |
 
@@ -44,6 +44,7 @@ Key options:
 - `-i, --input` (required): YSM folder containing `ysm.json` or legacy `main.json`.
 - `-o, --output`: output directory (defaults to `<input>/figura_out`).
 - `--model-name <name>`: `.bbmodel` stem and `animations.<name>` namespace (default `main`).
+- `--model-scale <factor>`: uniform model scale factor (default `1.0`, valid range `0.01`–`100`) applied to `.bbmodel` geometry (`from`/`to`/`origin`/`inflate`), bone/group pivots (`outliner` `origin`), and `position` keyframe coordinates (both numeric and Lua string expressions). Rotation/scale tracks, UVs, and textures are unchanged; scales uniformly around model origin `(0,0,0)`. Also available on `geometry` (`--model-scale` applied to the output `.bbmodel`).
 - `--emit-ir`: also write IR JSON for inspection/round-trip tooling.
 - `--no-controllers`, `--no-textures`, `--no-preserve-file`: omit controller code, embedded textures, or preserve manifest.
 - `--strict-molang`, `--strict-queries`: escalate unmapped/lossy Molang or `query.*` references from warnings to errors.

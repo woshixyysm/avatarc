@@ -92,10 +92,118 @@ std::string numberToString(double v, bool compact = true) {
     return std::string(buf);
 }
 
+constexpr double kPiConst = 3.14159265358979323846;
+inline double luaFloorMod(double a, double b) { return a - std::floor(a / b) * b; }
+
+// Pure compile-time Molang numeric evaluator. Mirrors LuaGenerator::emit / emitCall runtime formulas exactly
+// (degree-based trig, Lua floor-modulo, Molang numeric logical results). Never executes randomness, variables,
+// queries, assignments, or user functions. Returns false for non-constant or non-finite results.
+bool evalConstNumber(const ExprPtr& e, double& out, int depth = 0) {
+    if (!e || depth > 64) return false;
+    switch (e->kind) {
+        case ExprKind::Number: out = e->number; return std::isfinite(out);
+        case ExprKind::Identifier:
+            if (e->text == "true") { out = 1; return true; }
+            if (e->text == "false") { out = 0; return true; }
+            if (e->text == "math.pi") { out = kPiConst; return true; }
+            if (e->text == "math.e") { out = 2.71828182845904523536; return true; }
+            return false;
+        case ExprKind::Unary: {
+            double a = 0;
+            if (e->children.size() != 1 || !evalConstNumber(e->children[0], a, depth + 1)) return false;
+            if (e->text == "-") { out = -a; return std::isfinite(out); }
+            if (e->text == "!") { out = (a != 0.0) ? 0.0 : 1.0; return true; }
+            return false;
+        }
+        case ExprKind::Binary: {
+            if (e->children.size() != 2) return false;
+            const std::string& op = e->text;
+            if (op == "??" || op == "->") return false;
+            double a = 0, b = 0;
+            if (!evalConstNumber(e->children[0], a, depth + 1)) return false;
+            if (!evalConstNumber(e->children[1], b, depth + 1)) return false;
+            if (op == "+") out = a + b;
+            else if (op == "-") out = a - b;
+            else if (op == "*") out = a * b;
+            else if (op == "/") { if (b == 0.0) return false; out = a / b; }
+            else if (op == "%") { if (b == 0.0) return false; out = luaFloorMod(a, b); }
+            else if (op == "**") out = std::pow(a, b);
+            else if (op == "==") out = (a == b) ? 1.0 : 0.0;
+            else if (op == "!=") out = (a != b) ? 1.0 : 0.0;
+            else if (op == "<") out = (a < b) ? 1.0 : 0.0;
+            else if (op == ">") out = (a > b) ? 1.0 : 0.0;
+            else if (op == "<=") out = (a <= b) ? 1.0 : 0.0;
+            else if (op == ">=") out = (a >= b) ? 1.0 : 0.0;
+            else if (op == "&&") out = (a != 0.0 && b != 0.0) ? 1.0 : 0.0;
+            else if (op == "||") out = (a != 0.0 || b != 0.0) ? 1.0 : 0.0;
+            else return false;
+            return std::isfinite(out);
+        }
+        case ExprKind::Ternary: {
+            if (e->children.size() != 3) return false;
+            double c = 0;
+            if (!evalConstNumber(e->children[0], c, depth + 1)) return false;
+            return evalConstNumber(e->children[c != 0.0 ? 1 : 2], out, depth + 1);
+        }
+        case ExprKind::Call: {
+            if (e->children.empty() || !e->children[0] || e->children[0]->kind != ExprKind::Identifier) return false;
+            const std::string name = e->children[0]->text;
+            if (name == "math.pi") { out = kPiConst; return true; }
+            const std::string::size_type dot = name.find('.');
+            if (dot == std::string::npos || name.substr(0, dot) != "math") return false;
+            const std::string fn = name.substr(dot + 1);
+            if (fn.find("random") != std::string::npos || fn.find("roll") != std::string::npos) return false;
+            std::vector<double> a;
+            for (std::size_t i = 1; i < e->children.size(); ++i) {
+                double v = 0;
+                if (!evalConstNumber(e->children[i], v, depth + 1)) return false;
+                a.push_back(v);
+            }
+            auto rad = [](double d) { return d * kPiConst / 180.0; };
+            auto deg = [](double r) { return r * 180.0 / kPiConst; };
+            if (fn == "sin" && a.size() == 1) out = std::sin(rad(a[0]));
+            else if (fn == "cos" && a.size() == 1) out = std::cos(rad(a[0]));
+            else if (fn == "tan" && a.size() == 1) out = std::tan(rad(a[0]));
+            else if (fn == "asin" && a.size() == 1) out = deg(std::asin(a[0]));
+            else if (fn == "acos" && a.size() == 1) out = deg(std::acos(a[0]));
+            else if (fn == "atan" && a.size() == 1) out = deg(std::atan(a[0]));
+            else if (fn == "atan2" && a.size() == 2) out = deg(std::atan2(a[0], a[1]));
+            else if (fn == "abs" && a.size() == 1) out = std::fabs(a[0]);
+            else if (fn == "ceil" && a.size() == 1) out = std::ceil(a[0]);
+            else if (fn == "floor" && a.size() == 1) out = std::floor(a[0]);
+            else if (fn == "exp" && a.size() == 1) out = std::exp(a[0]);
+            else if (fn == "sqrt" && a.size() == 1 && a[0] >= 0) out = std::sqrt(a[0]);
+            else if (fn == "ln" && a.size() == 1 && a[0] > 0) out = std::log(a[0]);
+            else if (fn == "pow" && a.size() == 2) out = std::pow(a[0], a[1]);
+            else if ((fn == "min" || fn == "max") && !a.empty()) {
+                out = a[0];
+                for (double v : a) out = (fn == "min") ? std::min(out, v) : std::max(out, v);
+            }
+            else if (fn == "clamp" && a.size() == 3) out = std::min(std::max(a[0], a[1]), a[2]);
+            else if (fn == "lerp" && a.size() == 3) out = a[0] + (a[1] - a[0]) * a[2];
+            else if ((fn == "lerprotate" || fn == "lerprotatee") && a.size() == 3)
+                out = a[0] + (luaFloorMod(a[1] - a[0] + 180.0, 360.0) - 180.0) * a[2];
+            else if (fn == "min_angle" && a.size() == 1) out = luaFloorMod(a[0] + 180.0, 360.0) - 180.0;
+            else if (fn == "round" && a.size() == 1) out = std::floor(a[0] + 0.5);
+            else if (fn == "trunc" && a.size() == 1) out = (a[0] >= 0) ? std::floor(a[0]) : std::ceil(a[0]);
+            else if (fn == "sign" && a.size() == 1) out = (a[0] > 0) ? 1.0 : (a[0] < 0 ? -1.0 : 0.0);
+            else if (fn == "copy_sign" && a.size() == 2) out = std::fabs(a[0]) * (a[1] < 0 ? -1.0 : 1.0);
+            else if (fn == "mod" && a.size() == 2 && a[1] != 0) out = luaFloorMod(a[0], a[1]);
+            else if (fn == "inverse_lerp" && a.size() == 3 && a[1] != a[0]) out = (a[2] - a[0]) / (a[1] - a[0]);
+            else if ((fn == "hermite" || fn == "hermite_blend") && a.size() == 1) out = 3 * a[0] * a[0] - 2 * a[0] * a[0] * a[0];
+            else return false;
+            return std::isfinite(out);
+        }
+        default:
+            return false;
+    }
+}
+
 // Conservative predicate: emit(child) always evaluates to a Lua number (never nil/false/string).
 // Used to skip redundant tonumber() wrappers and to lower numeric-only ternaries without per-call IIFE closures.
 bool isKnownNumeric(const ExprPtr& e) {
     if (!e) return false;
+    { double cv = 0; if (evalConstNumber(e, cv)) return true; }
     switch (e->kind) {
         case ExprKind::Number: return true;
         case ExprKind::Identifier:
@@ -627,6 +735,7 @@ std::string LuaGenerator::normalizeName(const std::string& raw) const { return r
 
 std::string LuaGenerator::emitCondition(const ExprPtr& e) {
     if (options_.optLevel <= 0) return "(((" + emit(e) + ") or 0) ~= 0)";
+    { double cv = 0; if (evalConstNumber(e, cv)) return cv != 0.0 ? "true" : "false"; }
     // Produce a native Lua boolean expression for `if`/`while`/logical contexts. Recursing directly
     // into sub-conditions avoids wrapping every &&/||/comparison operand in `and 1 or 0` + `~= 0` again,
     // which used to cause quadratic string growth and repeated parenthesization. Each leaf is still
@@ -959,6 +1068,14 @@ std::string LuaGenerator::emitCall(const ExprPtr& e) {
 
 std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
     if (!e) return "0";
+    if (options_.optLevel >= 1) {
+        if (e->kind == ExprKind::Ternary && e->children.size() == 3) {
+            double cv = 0;
+            if (evalConstNumber(e->children[0], cv)) return emit(e->children[cv != 0.0 ? 1 : 2], parentPrec);
+        }
+        double cv = 0;
+        if (e->kind != ExprKind::Number && evalConstNumber(e, cv)) return numberToString(cv, true);
+    }
     switch (e->kind) {
         case ExprKind::Number: return numberToString(e->number, options_.optLevel >= 1);
         case ExprKind::String: return luaQuote(e->text);

@@ -17,6 +17,10 @@ struct GeometryOptions {
     int optLevel = 2; // Lua keyframe optimization tier (-O0..-O3)
 };
 
+// Uniformly scale a compiled Figura .bbmodel in model space: element from/to/origin/inflate, group origins,
+// and position-channel keyframe coordinates (numeric values and Lua expressions). Rotations and UVs are unchanged.
+void scaleFiguraBbmodel(json& bbmodel, double factor);
+
 struct GeometryResult {
     json bbmodel;
     std::map<std::string, std::string> boneUuids;

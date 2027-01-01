@@ -1,7 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "test_common.hpp"
 
+static void checkModelScaleHelper() {
+    json bb = json::parse(R"JSON({
+      "elements":[{"from":[0,2,4],"to":[2,4,8],"origin":[1,2,3],"inflate":0.5}],
+      "outliner":[{"name":"Root","origin":[0,10,-2],"children":["uuid-str",{"name":"Child","origin":[1,2,3],"children":[]}]}],
+      "animations":[{"name":"a","animators":{"u1":{"keyframes":[
+        {"channel":"position","data_points":[{"x":"2","y":4,"z":"(v.h) + 1"}]},
+        {"channel":"rotation","data_points":[{"x":"45","y":10,"z":0}]}
+      ]}}}]
+    })JSON");
+    scaleFiguraBbmodel(bb, 2.0);
+    CHECK(bb["elements"][0]["from"][1] == 4.0 && bb["elements"][0]["to"][2] == 16.0 && bb["elements"][0]["origin"][0] == 2.0 && bb["elements"][0]["inflate"] == 1.0);
+    CHECK(bb["outliner"][0]["origin"][1] == 20.0 && bb["outliner"][0]["children"][1]["origin"][2] == 6.0);
+    auto kfs = bb["animations"][0]["animators"]["u1"]["keyframes"];
+    CHECK(kfs[0]["data_points"][0]["x"] == 4.0 && kfs[0]["data_points"][0]["y"] == 8.0);
+    CHECK(kfs[0]["data_points"][0]["z"].is_string() && kfs[0]["data_points"][0]["z"].get<std::string>().find("*2") != std::string::npos);
+    CHECK(kfs[1]["data_points"][0]["x"] == "45" && kfs[1]["data_points"][0]["y"] == 10);
+}
+
 void testGeometry() {
+    checkModelScaleHelper();
     GeometryConverter conv;
     json geoInput = sampleGeometry();
     geoInput["minecraft:geometry"][0]["bones"][1]["cubes"][0]["origin"][0] = 3.0; // non-symmetric X mirror check

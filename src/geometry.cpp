@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <fstream>
 #include <functional>
@@ -972,6 +973,66 @@ AnimationConversionResult GeometryConverter::convertAnimations(
 // Exported wrapper around the internal bounded FFmpeg transcode helper for optional metadata icons.
 std::vector<unsigned char> transcodeAssetToPng(const std::filesystem::path& input, const std::string& ffmpegExe) {
     return transcodeToPng(input, ffmpegExe);
+}
+
+
+void scaleFiguraBbmodel(json& bbmodel, double factor) {
+    if (!std::isfinite(factor) || factor <= 0.0 || factor == 1.0) return;
+    auto scaleCoords = [factor](json& arr) {
+        if (!arr.is_array()) return;
+        for (auto& v : arr) if (v.is_number()) v = v.get<double>() * factor;
+    };
+    auto scaleScalar = [factor](json& slot) {
+        if (slot.is_number()) { slot = slot.get<double>() * factor; return; }
+        if (!slot.is_string()) return;
+        const std::string s = slot.get<std::string>();
+        char* end = nullptr;
+        const double d = std::strtod(s.c_str(), &end);
+        if (end && end != s.c_str() && *end == '\0' && std::isfinite(d)) {
+            slot = d * factor;
+            return;
+        }
+        std::ostringstream os;
+        os << std::setprecision(15) << factor;
+        slot = "(" + s + ")*" + os.str();
+    };
+
+    if (bbmodel.contains("elements") && bbmodel["elements"].is_array()) {
+        for (auto& e : bbmodel["elements"]) {
+            if (!e.is_object()) continue;
+            for (const char* k : {"from", "to", "origin"}) {
+                if (e.contains(k)) scaleCoords(e[k]);
+            }
+            if (e.contains("inflate") && e["inflate"].is_number()) e["inflate"] = e["inflate"].get<double>() * factor;
+        }
+    }
+    std::function<void(json&)> walkGroup = [&](json& node) {
+        if (!node.is_object()) return;
+        if (node.contains("origin")) scaleCoords(node["origin"]);
+        if (node.contains("children") && node["children"].is_array())
+            for (auto& ch : node["children"]) walkGroup(ch);
+    };
+    if (bbmodel.contains("outliner") && bbmodel["outliner"].is_array())
+        for (auto& g : bbmodel["outliner"]) walkGroup(g);
+
+    if (bbmodel.contains("animations") && bbmodel["animations"].is_array()) {
+        for (auto& a : bbmodel["animations"]) {
+            if (!a.is_object() || !a.contains("animators") || !a["animators"].is_object()) continue;
+            for (auto& anim : a["animators"]) {
+                if (!anim.is_object() || !anim.contains("keyframes") || !anim["keyframes"].is_array()) continue;
+                for (auto& kf : anim["keyframes"]) {
+                    if (!kf.is_object() || kf.value("channel", std::string()) != "position") continue;
+                    if (!kf.contains("data_points") || !kf["data_points"].is_array()) continue;
+                    for (auto& dp : kf["data_points"]) {
+                        if (!dp.is_object()) continue;
+                        for (const char* ax : {"x", "y", "z"}) {
+                            if (dp.contains(ax)) scaleScalar(dp[ax]);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 } // namespace ysm2f

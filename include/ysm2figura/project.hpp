@@ -33,6 +33,7 @@ struct ProjectOptions {
     bool inheritMetadata = true;
     std::string stripAccessoryRegex;
     int optLevel = 2; // Lua codegen optimization tier (-O0..-O3)
+    double modelScale = 1.0; // uniform scale applied to geometry, bone pivots, and position tracks
 };
 
 struct ProjectResult {
