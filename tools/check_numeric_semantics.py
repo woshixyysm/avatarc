@@ -339,7 +339,26 @@ return 'INT_NORM_OK'
         got_l = [float(x) for x in rl.stdout.strip().split(',')]
         exp_l = [1.0 if ref(*vals) else 0.0 for _, ref in logic_specs for vals in itertools.product(literals, repeat=4)]
         assert got_l == exp_l and len(got_l) == 3750, f'logic truth-table mismatch count={sum(1 for a, b in zip(got_l, exp_l) if a != b)}'
-        print(f'NUMERIC_SEM_OK checks={checks} max_abs_err={max_err:.3e} die_roll=DIE_ROLL_OK molang_rt=MOLANG_RT_OK int_norm=INT_NORM_OK logic_tt=3750_OK')
+
+        # Value-position shorthand ternary `cond ? value` (implicit else 0), as used by YSM swing keyframes
+        # like `v.qh == 1 ? -167.2 : 0` compiled from `cond ? value` branches summed together.
+        tp1 = compile_expr(avatarc, 'v.qh == 1 ? -167.20517')
+        tp2 = compile_expr(avatarc, 'v.qh == 2 ? 60')
+        parts = [
+            f'local e1 = function(v) return ({tp1}) end',
+            f'local e2 = function(v) return ({tp2}) end',
+            'local out = {}',
+            'for _, q in ipairs({0, 1, 2, 3}) do local v = {qh = q}; out[#out+1] = string.format("%.17g", e1(v) + e2(v)) end',
+            'return table.concat(out, ",")',
+        ]
+        tpath = work / 'ternary_short.lua'
+        tpath.write_text('\n'.join(parts), encoding='utf-8')
+        rt = subprocess.run([args.java, '-cp', f'{work};{cp_jars}', 'LuaSemRunner', str(tpath)], capture_output=True, text=True)
+        if rt.returncode != 0:
+            raise SystemExit(f'LuaJ shorthand ternary run failed:\n{rt.stderr}\n{rt.stdout}')
+        got_t = [float(x) for x in rt.stdout.strip().split(',')]
+        assert got_t == [0.0, -167.20517, 60.0, 0.0], f'shorthand ternary values wrong: {got_t}'
+        print(f'NUMERIC_SEM_OK checks={checks} max_abs_err={max_err:.3e} die_roll=DIE_ROLL_OK molang_rt=MOLANG_RT_OK int_norm=INT_NORM_OK logic_tt=3750_OK ternary_short=OK')
 
 
 if __name__ == '__main__':

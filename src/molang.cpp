@@ -1161,10 +1161,11 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
         }
         case ExprKind::Ternary: {
             if (e->children.size() == 2) {
-                std::string body = e->children[1]->kind == ExprKind::Block
-                    ? emitStatements(e->children[1]->body, false)
-                    : "  local _ = " + emit(e->children[1]) + ";\n";
-                return "(function() if " + emitCondition(e->children[0]) + " then\n" + body + "end; return 0 end)()";
+                // Value-position shorthand `cond ? value` (implicit `else 0`): must return the branch
+                // value, not discard it into `local _` and return 0. Statement-position `cond ? stmt`
+                // is handled separately in emitStatements for side effects only.
+                return "(function() if " + emitCondition(e->children[0]) + " then\n" + emitBranch(e->children[1]) +
+                       "else\n  return 0;\nend end)()";
             }
             if (options_.optLevel >= 2 && isKnownNumeric(e->children[1]) && isKnownNumeric(e->children[2])) {
                 return "(" + emitCondition(e->children[0]) + " and (" + emit(e->children[1]) + ") or (" + emit(e->children[2]) + "))";

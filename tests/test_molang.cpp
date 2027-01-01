@@ -144,6 +144,13 @@ void testMolangAuditSemantics() {
         // Normal value ternary unaffected
         auto r3 = compileMolang("t.cond ? 10 : 20");
         CHECK(r3.ok() && r3.lua.find(" and ") != std::string::npos && r3.lua.find(" or ") != std::string::npos && r3.lua.find("(function()") == std::string::npos);
+        // Value-position shorthand `cond ? value` (implicit else 0) must return branch value, not discard it.
+        auto r4 = compileMolang("t.cond ? -167.20517", {}, {}, MolangOutputMode::Expression);
+        CHECK(r4.ok());
+        if (r4.ok()) {
+            CHECK(r4.lua.find("return -167.20517") != std::string::npos || r4.lua.find("return (-167.20517)") != std::string::npos);
+            CHECK(r4.lua.find("local _ = -167.20517") == std::string::npos);
+        }
     }
     // Incomplete numeric literals rejected; valid hex/scientific accepted with correct value
     {
