@@ -99,10 +99,18 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
             // YSM PlayerMainPredicate + AnimationRegister priority tiers (HIGHEST -> LOWEST): single-select
             // direct switch between main states. ctrl.* is one-hot, so listing all other states in priority
             // order switches directly in ONE tick (the old empty `transfer` hub caused a 1-tick bind-pose gap).
-            const std::vector<std::string> order = {
+            // Only reference animation names that actually exist in the model (a 0-track `sneak` placeholder
+            // animation is valid and intentionally keeps main off bones; a missing `sneak` name is not).
+            std::set<std::string> existingAnimNames;
+            for (const auto& a : bbAnimations) {
+                if (a.is_object() && a.contains("name") && a["name"].is_string()) existingAnimNames.insert(a["name"].get<std::string>());
+            }
+            const std::vector<std::string> orderAll = {
                 "death", "swim", "climb", "climbing", "fly", "elytra_fly", "swim_stand",
                 "jump", "sneak", "sneaking", "run", "walk", "idle"
             };
+            std::vector<std::string> order;
+            for (const auto& name : orderAll) if (existingAnimNames.count(name)) order.push_back(name);
             for (const auto& name : order) {
                 json trs = json::array();
                 for (const auto& target : order) {
@@ -115,7 +123,10 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                     {"transitions", trs}
                 };
             }
-            synthCtrls["player.main"] = {{"initial_state", "idle"}, {"states", states}};
+            if (!order.empty()) {
+                std::string initState = existingAnimNames.count("idle") ? "idle" : order.front();
+                synthCtrls["player.main"] = {{"initial_state", initState}, {"states", states}};
+            }
         }
         if (!existingCtrlIds.count("player.swing") && nonEmptyAnims.count("swing_hand")) {
             synthCtrls["player.swing"] = {

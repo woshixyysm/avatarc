@@ -746,7 +746,26 @@ end
     };
     for (const auto& doc : animDocs) scanVars(doc);
     if (manifest.contains("properties")) scanVars(manifest["properties"]);
-    for (const auto& key : defaultZeroVars) avatarLua += "v[" + luaQuote(lowerAscii(key)) + "] = v[" + luaQuote(lowerAscii(key)) + "] or 0\n";
+    for (const auto& key : defaultZeroVars) {
+        // Match Molang nested variable layout: v.roaming.x lives at v["roaming"]["x"], not flat "roaming.x".
+        std::vector<std::string> parts;
+        for (size_t p = 0; p <= key.size();) {
+            size_t q = key.find('.', p);
+            parts.push_back(lowerAscii(q == std::string::npos ? key.substr(p) : key.substr(p, q - p)));
+            if (q == std::string::npos) break;
+            p = q + 1;
+        }
+        if (parts.size() == 1) {
+            avatarLua += "v[" + luaQuote(parts[0]) + "] = v[" + luaQuote(parts[0]) + "] or 0\n";
+        } else {
+            std::string cur = "v", init;
+            for (size_t i = 0; i + 1 < parts.size(); ++i) {
+                cur += "[" + luaQuote(parts[i]) + "]";
+                init += cur + " = (type(" + cur + ") == 'table') and " + cur + " or {}; ";
+            }
+            avatarLua += init + cur + "[" + luaQuote(parts.back()) + "] = " + cur + "[" + luaQuote(parts.back()) + "] or 0\n";
+        }
+    }
 
     if (!ctrlOut.lua.empty()) avatarLua += "local __fsm = (function()\n" + ctrlOut.lua + "\nend)()\n";
     if (options.includeActionWheel && modern && manifest.contains("properties")) {

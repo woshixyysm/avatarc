@@ -386,18 +386,13 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
         tail += "__cur[" + luaQuote(c.id) + "] = " + luaQuote(c.initialState) + "; __stime[" + luaQuote(c.id) + "] = 0\n";
         tail += "__enter_fn[" + luaQuote(c.id + "\n" + c.initialState) + "]()\n";
     }
-    std::string holdIds;
-    for (const auto& c : controllers) {
-        std::string k = c.id;
-        for (auto& ch : k) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
-        if (k == "player.main" || k == "main" || k == "controller.main") { if (!holdIds.empty()) holdIds += ","; holdIds += luaQuote(c.id); }
-    }
-    tail += "local __pose_hold_ctrl = {" + holdIds + "}\n";
+    // Faded-out animations must always finish fading and stop. Never freeze a previous main
+    // animation at full blend during zero-bone/empty placeholder states (e.g. a 0-track `sneak`
+    // pose placeholder): a still-playing high-priority idle/walk animation keeps overriding bones
+    // and blocks pre_main / post_main layers from applying the actual crouch pose.
     tail += "local function __apply_blends(dt)\n"
-            "  local holdPose = {}\n"
-            "  for _, cid in ipairs(__pose_hold_ctrl) do local l = __watch[cid] or {}; local drives = false; for _, it in ipairs(l) do if it.a and (it.w or 0) > 0 and not it.zn then drives = true; break end end; holdPose[cid] = not drives end\n"
             "  for id, tr in pairs(__trans) do if tr.t < tr.d then tr.t = math.min(tr.d, tr.t + dt) end end\n"
-            "  for i = #__fading, 1, -1 do local f = __fading[i]; if __wheel_owns(f.a) then table.remove(__fading, i) elseif __other_active_claim(f.a, f.ctrl) then table.remove(__fading, i) elseif f.ctrl and holdPose[f.ctrl] then f.a:setBlend(f.from) else f.t = f.t + dt; if f.t >= f.duration then f.a:setBlend(0); f.a:stop(); table.remove(__fading, i) else f.a:setBlend(f.from * (1 - f.t / f.duration)) end end end\n"
+            "  for i = #__fading, 1, -1 do local f = __fading[i]; if __wheel_owns(f.a) then table.remove(__fading, i) elseif __other_active_claim(f.a, f.ctrl) then table.remove(__fading, i) else f.t = f.t + dt; if f.t >= f.duration then f.a:setBlend(0); f.a:stop(); table.remove(__fading, i) else f.a:setBlend(f.from * (1 - f.t / f.duration)) end end end\n"
             "  for cid, l in pairs(__watch) do local f = __trans_factor(cid); for _, it in ipairs(l) do local a = it.a; if a and not a:isStopped() and not __wheel_owns(a) then if (it.w or 0) <= 0 and f >= 1 then a:setBlend(0); a:stop() elseif f >= 1 then a:setBlend(it.w or 1) else a:setBlend((it.from or 0) + ((it.w or 1) - (it.from or 0)) * f) end end end end\n"
             "end\n";
     tail += "return {\n"

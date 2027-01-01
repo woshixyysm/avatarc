@@ -187,7 +187,29 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
                     if (ns == "t" || ns == "temp") tbl = "t";
                     key = key.substr(dot + 1);
                 }
-                std::string lv = tbl + "[" + luaQuote(lowerAscii(key)) + "]";
+                // Nested Molang variables (v.roaming.x) are stored as nested Lua tables, matching
+                // Molang read (nestedFieldReadLua), radio assignment (emitAssignValue) and `??` fix below.
+                std::vector<std::string> kparts;
+                for (size_t p = 0; p <= key.size();) {
+                    size_t q = key.find('.', p);
+                    std::string seg = lowerAscii(q == std::string::npos ? key.substr(p) : key.substr(p, q - p));
+                    kparts.push_back(seg);
+                    if (q == std::string::npos) break;
+                    p = q + 1;
+                }
+                std::string lv, initLv;
+                if (kparts.size() <= 1) {
+                    lv = tbl + "[" + luaQuote(kparts[0]) + "]";
+                } else {
+                    lv = tbl;
+                    std::string cur = tbl;
+                    for (size_t i = 0; i + 1 < kparts.size(); ++i) {
+                        cur += "[" + luaQuote(kparts[i]) + "]";
+                        lv += "[" + luaQuote(kparts[i]) + "]";
+                        initLv += cur + " = (type(" + cur + ") == 'table') and " + cur + " or {}; ";
+                    }
+                    lv += "[" + luaQuote(kparts.back()) + "]";
+                }
                 if (type == "radio" && form.contains("labels") && form["labels"].is_object()) {
                     int rpid = newPage(pid);
                     for (auto lit = form["labels"].begin(); lit != form["labels"].end(); ++lit) {
@@ -203,12 +225,12 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
                     pages[pid].buttons.push_back(btnLine(pid, title, "minecraft:book",
                         "function() _G.__ysm_wheel_go(" + std::to_string(rpid) + ") end"));
                 } else if (type == "checkbox") {
-                    std::string ping = addPing("  local cur = tonumber(" + lv + ") or 0\n  " + lv + " = 1 - cur");
+                    std::string ping = addPing("  " + initLv + "local cur = tonumber(" + lv + ") or 0\n  " + lv + " = 1 - cur");
                     pages[pid].buttons.push_back(btnLine(pid, title, "minecraft:lever", ping));
                 } else if (type == "range") {
                     double mn = form.value("min", 0.0), mx = form.value("max", 1.0), step = form.value("step", 0.1);
                     std::ostringstream os;
-                    os << "  local cur = tonumber(" << lv << ") or " << mn << "\n"
+                    os << "  " << initLv << "local cur = tonumber(" << lv << ") or " << mn << "\n"
                        << "  cur = cur + " << step << "; if cur > " << mx << " then cur = " << mn << " end\n"
                        << "  " << lv << " = cur";
                     std::string ping = addPing(os.str());

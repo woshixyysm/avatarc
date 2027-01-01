@@ -1116,9 +1116,23 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
                     auto dot = lhs->text.find('.');
                     std::string ns = dot == std::string::npos ? "" : lhs->text.substr(0, dot);
                     std::string key = dot == std::string::npos ? lhs->text : lhs->text.substr(dot + 1);
-                    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                    if (isNamespace(ns, {"v", "variable"})) leftExpr = options_.variableTable + "[" + luaQuote(key) + "]";
-                    else if (isNamespace(ns, {"t", "temp"})) leftExpr = options_.tempTable + "[" + luaQuote(key) + "]";
+                    std::string tbl;
+                    if (isNamespace(ns, {"v", "variable"})) tbl = options_.variableTable;
+                    else if (isNamespace(ns, {"t", "temp"})) tbl = options_.tempTable;
+                    if (!tbl.empty()) {
+                        const auto parts = splitLowerKeyParts(key);
+                        if (parts.size() <= 1) {
+                            leftExpr = tbl + "[" + luaQuote(parts[0]) + "]";
+                        } else {
+                            // Nested v.a.b ?? def: walk raw tables without substituting 0 so an unset
+                            // leaf (or missing intermediate table) stays nil and selects the default.
+                            leftExpr = "(function() local __o = " + tbl + "; ";
+                            for (size_t i = 0; i < parts.size(); ++i) {
+                                leftExpr += "if type(__o) ~= \"table\" then return nil end; __o = __o[" + luaQuote(parts[i]) + "]; ";
+                            }
+                            leftExpr += "return __o end)()";
+                        }
+                    }
                 }
                 if (leftExpr.empty()) leftExpr = emit(lhs);
                 return "(function() local __l = " + leftExpr + "; if __l ~= nil then return __l else return " + emit(e->children[1]) + " end end)()";

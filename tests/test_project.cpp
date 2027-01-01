@@ -100,6 +100,10 @@ void testProject() {
     CHECK(mainLua.find("player.use") != std::string::npos);
     CHECK(mainLua.find("n = \"use_mainhand:bow\"") != std::string::npos);
     CHECK(mainLua.find("__ysm_ctrl_item(\"use\", \"mainhand\", \":bow\")") != std::string::npos);
+    // player.main fades must never freeze previous idle/walk via holdPose, and synthesized states
+    // must not point to animation names absent from the model (this test model has no `sneak` anim).
+    CHECK(mainLua.find("holdPose") == std::string::npos);
+    CHECK(mainLua.find("__enter_fn[\"player.main\\nsneak\"]") == std::string::npos);
     // Default FP arm settings apply the universal lift=8 / scale=1.3 / static-lock recipe without per-model tuning.
     {
         ProjectOptions defOpts; defOpts.inputDir = dir; defOpts.outputDir = dir / "out_def";
