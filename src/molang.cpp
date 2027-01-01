@@ -8,6 +8,8 @@
 #include <iomanip>
 #include <map>
 #include <set>
+#include <cstdio>
+#include <cstdlib>
 #include <sstream>
 
 namespace ysm2f {
@@ -78,9 +80,37 @@ const std::map<std::string, BuiltinInfo>& mathBuiltins() {
 std::string numberToString(double v) {
     if (std::isfinite(v) && std::floor(v) == v && std::abs(v) < 1e15)
         return std::to_string(static_cast<long long>(v));
-    std::ostringstream os;
-    os << std::setprecision(17) << v;
-    return os.str();
+    if (!std::isfinite(v)) return "0";
+    // Shortest round-trip decimal (15..17 significant digits): avoids strings like 0.29999999999999999
+    // without losing the exact double value.
+    char buf[64];
+    for (int prec = 15; prec <= 17; ++prec) {
+        std::snprintf(buf, sizeof(buf), "%.*g", prec, v);
+        if (std::strtod(buf, nullptr) == v) return std::string(buf);
+    }
+    return std::string(buf);
+}
+
+// Conservative predicate: emit(child) always evaluates to a Lua number (never nil/false/string).
+// Used to skip redundant tonumber() wrappers and to lower numeric-only ternaries without per-call IIFE closures.
+bool isKnownNumeric(const ExprPtr& e) {
+    if (!e) return false;
+    switch (e->kind) {
+        case ExprKind::Number: return true;
+        case ExprKind::Identifier:
+            return e->text == "true" || e->text == "false" || e->text == "math.pi" || e->text == "math.e";
+        case ExprKind::Unary:
+            return e->text == "-" || e->text == "!";
+        case ExprKind::Binary:
+            return e->text == "+" || e->text == "-" || e->text == "*" || e->text == "/" ||
+                   e->text == "%" || e->text == "**" || e->text == "==" || e->text == "!=" ||
+                   e->text == "<" || e->text == ">" || e->text == "<=" || e->text == ">=" ||
+                   e->text == "&&" || e->text == "||";
+        case ExprKind::Ternary:
+            return e->children.size() == 3 && isKnownNumeric(e->children[1]) && isKnownNumeric(e->children[2]);
+        default:
+            return false;
+    }
 }
 
 // Shared Lua numeric->integer normalization: evaluate input ONCE via tonumber (nil/non-numeric -> 0),
@@ -626,7 +656,10 @@ std::string LuaGenerator::emitCondition(const ExprPtr& e) {
         const bool relational = (bop != "==" && bop != "!=");
         std::string l = emit(e->children[0], prec);
         std::string r = emit(e->children[1], prec + 1);
-        if (relational) { l = "(tonumber(" + l + ") or 0)"; r = "(tonumber(" + r + ") or 0)"; }
+        if (relational) {
+            if (!isKnownNumeric(e->children[0])) l = "(tonumber(" + l + ") or 0)";
+            if (!isKnownNumeric(e->children[1])) r = "(tonumber(" + r + ") or 0)";
+        }
         const std::string op = (bop == "!=") ? "~=" : bop;
         return "(" + l + " " + op + " " + r + ")";
     }
@@ -949,7 +982,7 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
         case ExprKind::Unary: {
             std::string sub = emit(e->children[0], 6);
             if (e->text == "!") return "(" + emitCondition(e) + " and 1 or 0)";
-            if (e->text == "-") return "(-(tonumber(" + sub + ") or 0))";
+            if (e->text == "-") return isKnownNumeric(e->children[0]) ? "(-" + sub + ")" : "(-(tonumber(" + sub + ") or 0))";
             return "(" + sub + ")"; // Lua 5.2 has no unary '+' operator
         }
         case ExprKind::Binary: {
@@ -976,9 +1009,9 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
             bool relational = e->text == "<" || e->text == ">" || e->text == "<=" || e->text == ">=";
             std::string l = emit(e->children[0], prec);
             std::string r = emit(e->children[1], prec + (e->text == "**" ? 0 : 1));
-            if (relational) { l = "(tonumber(" + l + ") or 0)"; r = "(tonumber(" + r + ") or 0)"; }
-            else if (e->text != "==" && e->text != "!=") {
-                l = "(tonumber(" + l + ") or 0)"; r = "(tonumber(" + r + ") or 0)";
+            if (relational || (e->text != "==" && e->text != "!=")) {
+                if (!isKnownNumeric(e->children[0])) l = "(tonumber(" + l + ") or 0)";
+                if (!isKnownNumeric(e->children[1])) r = "(tonumber(" + r + ") or 0)";
             }
             std::string s = "(" + l + " " + op + " " + r + ")";
             if (relational || e->text == "==" || e->text == "!=")
@@ -991,6 +1024,9 @@ std::string LuaGenerator::emit(const ExprPtr& e, int parentPrec) {
                     ? emitStatements(e->children[1]->body, false)
                     : "  local _ = " + emit(e->children[1]) + ";\n";
                 return "(function() if " + emitCondition(e->children[0]) + " then\n" + body + "end; return 0 end)()";
+            }
+            if (isKnownNumeric(e->children[1]) && isKnownNumeric(e->children[2])) {
+                return "(" + emitCondition(e->children[0]) + " and (" + emit(e->children[1]) + ") or (" + emit(e->children[2]) + "))";
             }
             return "(function() if " + emitCondition(e->children[0]) + " then\n" + emitBranch(e->children[1]) + "else\n" + emitBranch(e->children[2]) + "end end)()";
         }

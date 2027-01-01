@@ -69,6 +69,9 @@ void testProject() {
     CHECK(mainLua.find("__ysm_reset_parent_types") != std::string::npos);
     CHECK(mainLua.find("C.parcool_state") != std::string::npos);
     CHECK(mainLua.find("function __ysm_head_yaw") != std::string::npos);
+    CHECK(mainLua.find("__ysm_rf") != std::string::npos);
+    CHECK(mainLua.find("player:getPose():lower() == 'sleeping'") != std::string::npos);
+    CHECK(mainLua.find("nt % 5 == 1") != std::string::npos);
     CHECK(mainLua.find("__ysm_setup_head_limit") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_walk_arms = true") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_arm_lift = 6") != std::string::npos);

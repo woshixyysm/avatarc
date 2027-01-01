@@ -451,16 +451,26 @@ end
     avatarLua += "_G.__ysm_model_name = " + luaQuote(options.modelName) + "\n";
     avatarLua += R"LUA(-- Compatibility helpers (plain math and verified Figura state queries, no Molang interpreter).
 local function __num(v, d) return type(v) == 'number' and v or d end
+local __ysm_hy_frame, __ysm_hy_val = -1, 0
 function __ysm_head_yaw()
-  if not (player and player:isLoaded()) then return 0 end
-  local dlt = _G.delta or 1
-  local r = player:getRot(dlt)
-  local by = player:getBodyYaw(dlt)
-  if not r then return 0 end
-  if by == nil then by = r.y or 0 end
-  local d = ((r.y or 0) - by + 180) % 360 - 180
-  if d > 85 then d = 85 elseif d < -85 then d = -85 end
-  return -d
+  -- Cache once per render frame (keyframes can query head yaw dozens of times per frame); uncached when
+  -- called outside render lifecycle (e.g. init scripts where __ysm_rf is nil).
+  local rf = rawget(_G, '__ysm_rf')
+  if type(rf) == 'number' and rf == __ysm_hy_frame then return __ysm_hy_val end
+  local res = 0
+  if player and player:isLoaded() then
+    local dlt = _G.delta or 1
+    local r = player:getRot(dlt)
+    local by = player:getBodyYaw(dlt)
+    if r then
+      if by == nil then by = r.y or 0 end
+      local d = ((r.y or 0) - by + 180) % 360 - 180
+      if d > 85 then d = 85 elseif d < -85 then d = -85 end
+      res = -d
+    end
+  end
+  if type(rf) == 'number' then __ysm_hy_frame = rf; __ysm_hy_val = res end
+  return res
 end
 function __ysm_bone_vec(kind, name)
   local root = models and models[_G.__ysm_model_name]
@@ -675,7 +685,7 @@ end
   S.has_leggings = slotNotEmpty(4)
   S.has_chest_plate = slotNotEmpty(5)
   S.has_helmet = slotNotEmpty(6)
-  local sleeping = player:getPose() == 'SLEEPING'
+  local sleeping = player:getPose():lower() == 'sleeping'
   S.is_sleep = sleeping and 1 or 0
   S.is_close_eyes = sleeping and 1 or 0
   S.is_sneak = player:isSneaking() and 1 or 0
@@ -698,7 +708,7 @@ local function __update_ctrl_state()
   local swimStroke = player:isVisuallySwimming() and true or false
   local climbable = player:isClimbing() and true or false
   local alive = player:isAlive() and true or false
-  local sleeping = player:getPose() == 'SLEEPING'
+  local sleeping = player:getPose():lower() == 'sleeping'
   local riding = player:getVehicle() ~= nil
   local vel = player:getVelocity()
   local vx = (vel and vel.x) or 0
@@ -709,7 +719,12 @@ local function __update_ctrl_state()
   local moving = prevMoving and (hspeed > 0.012) or (hspeed > 0.035)
   _G.__ysm_moving_flag = moving
   local flyAbil = false
-  local nbt = player:getNbt()
+  -- getNbt() serializes the entire entity (saveWithoutId + NbtToLua): refresh at most once per 5 ticks
+  -- instead of every tick (flying state propagates within <=0.25s; HurtTime window is still sampled repeatedly).
+  local nt = (Y._nt or 0) + 1
+  Y._nt = nt
+  local nbt = Y._nbt
+  if nbt == nil or nt % 5 == 1 then nbt = player:getNbt(); Y._nbt = nbt end
   if type(nbt) == 'table' and type(nbt.abilities) == 'table' then
     local fl = nbt.abilities.flying
     flyAbil = (fl == true or tonumber(fl) == 1)
@@ -796,7 +811,7 @@ end
     if (!ctrlOut.lua.empty()) avatarLua += "  __fsm.tick(0.05, 1)\n";
     else avatarLua += "  _G.__ysm.time = (_G.__ysm.time or 0) + 0.05\n";
     // Physics step and frame delta once per render pass; vanilla hiding/held-item visibility are event-driven, not per-frame pcall loops.
-    avatarLua += "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
+    avatarLua += "end\nfunction events.render(delta, context, matrix)\n  __ysm_physics_step()\n  _G.delta = delta or 1\n  _G.__ysm_rf = (rawget(_G, '__ysm_rf') or 0) + 1\n  pcall(function() if vanilla_model.RIGHT_ITEM and vanilla_model.RIGHT_ITEM.setVisible then vanilla_model.RIGHT_ITEM:setVisible(true); vanilla_model.LEFT_ITEM:setVisible(true) end end)\nend\n\n";
     std::filesystem::path outDir = options.outputDir.empty() ? (root / "figura_out") : options.outputDir;
     try {
         std::filesystem::create_directories(outDir);

@@ -143,7 +143,7 @@ void testMolangAuditSemantics() {
         CHECK(r2.ok() && r2.lua.find("t[\"x\"] = (tonumber(") != std::string::npos);
         // Normal value ternary unaffected
         auto r3 = compileMolang("t.cond ? 10 : 20");
-        CHECK(r3.ok() && r3.lua.find("if ") != std::string::npos);
+        CHECK(r3.ok() && r3.lua.find(" and ") != std::string::npos && r3.lua.find(" or ") != std::string::npos && r3.lua.find("(function()") == std::string::npos);
     }
     // Incomplete numeric literals rejected; valid hex/scientific accepted with correct value
     {
@@ -253,6 +253,15 @@ void testReview6Boundaries() {
         CHECK(firstM != std::string::npos && lg.lua.find(marker, firstM + marker.size()) == std::string::npos);
         auto fpq = compileMolang("query.is_first_person");
         CHECK(fpq.ok() && fpq.lua.find("renderer:isFirstPerson()") != std::string::npos && fpq.lua.find("__ysm_first_person") == std::string::npos);
+        // P0: numeric-only ternaries lower to closure-free short-circuit Lua; string branches keep safe block form.
+        auto tn = compileMolang("v.a > 0 ? 1 + 2 : 3 * 4");
+        CHECK(tn.ok() && tn.lua.find("(function()") == std::string::npos && tn.lua.find(" and ") != std::string::npos && tn.lua.find(" or ") != std::string::npos);
+        auto ts = compileMolang("v.a > 0 ? 'left' : 'right'");
+        CHECK(ts.ok() && ts.lua.find("(function()") != std::string::npos && ts.lua.find("left") != std::string::npos);
+        auto tc = compileMolang("(1 + 2) * (0.3 - 0.1)");
+        CHECK(tc.ok() && tc.lua.find("tonumber") == std::string::npos && tc.lua.find("0.3") != std::string::npos && tc.lua.find("0.299999") == std::string::npos);
+        auto tv = compileMolang("v.a * 2");
+        CHECK(tv.ok() && tv.lua.find("tonumber(") != std::string::npos);
     }
     {
         json root = json::parse(R"({"animation_controllers":{"player.t":{"initial_state":"s0","states":{"s0":{"animations":"a","blend_transition":-5},"s1":{"animations":"a","blend_transition":0}}}}})");
