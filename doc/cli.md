@@ -50,7 +50,7 @@ Key options:
 - `--strict-molang`, `--strict-queries`: escalate unmapped/lossy Molang or `query.*` references from warnings to errors.
 - `--keep-vanilla`: do not hide the vanilla player via `vanilla_model`.
 - `--show-cape`: keep the vanilla cape visible while hiding other vanilla parts.
-- First-person arm tuning: `--first-person-arm-lift <px>`, `--first-person-arm-z <px>`, `--first-person-arm-scale <factor>` (default 1.0), `--first-person-arm-model` (treat model as FP-only arm rig), `--no-first-person-arm-anim`, `--first-person-walk-arms`.
+- First-person arm handling (generic defaults, no per-model tuning needed): `--first-person-arm-lift <px>` (rigid vertical lift in FP, default 8), `--first-person-arm-z <px>` (depth offset, default 0), `--first-person-arm-scale <factor>` (uniform scale around shoulder pivot, default 1.3), `--first-person-arm-model` (treat model as FP-only arm rig), static bind-pose lock against animation sway (default on; opt out with `--first-person-arm-anim`, explicit lock flag `--no-first-person-arm-anim` retained), `--first-person-walk-arms`.
 - `--no-action-wheel`: omit generated action-wheel Lua.
 - `--no-metadata-inherit`: write the legacy empty `avatar.json` instead of inheriting metadata from `ysm.json`. By default avatarc writes **YesFigura-style inherited card/owner metadata**:
   - Native Figura fields: `name` (from `metadata.name`, with `§` formatting codes stripped), `description` (`metadata.description` or `tips`, formatting codes stripped and blank-line runs collapsed), `authors` (string array — required by Figura's Gson parser — plus `author` as the first author), `version` (from `metadata.version`, leading `v` stripped; defaults to `"1.0"` because Figura's `Version` parser rejects non-numeric text), `color` (hex accent color; defaults to `#4a90d9`), `background` (only valid Figura `CardBackground` names such as `SPACE`, `CLOUDS`, `RAINBOW` are emitted; `DEFAULT` omitted), and any string `badge_color_*` entries from `metadata` or `metadata.card`.
@@ -62,8 +62,7 @@ Key options:
 Examples:
 
 ```powershell
-./build/avatarc compile -i "D:/models/Satori" -o "D:/avatars/Satori" --model-name main `
-  --first-person-arm-lift 9 --first-person-arm-scale 1.3 --no-first-person-arm-anim
+./build/avatarc compile -i "D:/models/Satori" -o "D:/avatars/Satori" --model-name main
 
 ./build/avatarc y2f -i "D:/models/Simple" -o "D:/avatars/Simple"
 ```

@@ -82,9 +82,22 @@ void testProject() {
     CHECK(mainLua.find("_G.__ysm_first_person_arm_lift = 6") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_arm_no_anim = true") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_arm_scale = 1.25") != std::string::npos);
-    CHECK(mainLua.find(":setMatrix(a)") != std::string::npos);
+    CHECK(mainLua.find("bp:setMatrix(m)") != std::string::npos);
+    CHECK(mainLua.find("directKids") == std::string::npos);
+    CHECK(mainLua.find("m:rotate(d.rx, d.ry, d.rz)") != std::string::npos);
     CHECK(mainLua.find("__ysm_set_arm_parent_types") == std::string::npos);
-    CHECK(mainLua.find("setRenderRightArm") == std::string::npos);
+    CHECK(mainLua.find("setRenderRightArm") != std::string::npos);
+    // Default FP arm settings apply the universal lift=8 / scale=1.3 / static-lock recipe without per-model tuning.
+    {
+        ProjectOptions defOpts; defOpts.inputDir = dir; defOpts.outputDir = dir / "out_def";
+        auto defRes = ProjectCompiler().compile(defOpts);
+        CHECK(defRes.ok());
+        std::ifstream df(defOpts.outputDir / "main.lua", std::ios::binary);
+        std::string defLua((std::istreambuf_iterator<char>(df)), std::istreambuf_iterator<char>());
+        CHECK(defLua.find("_G.__ysm_first_person_arm_lift = 8\n") != std::string::npos);
+        CHECK(defLua.find("_G.__ysm_first_person_arm_scale = 1.3\n") != std::string::npos);
+        CHECK(defLua.find("_G.__ysm_first_person_arm_no_anim = true\n") != std::string::npos);
+    }
     CHECK(mainLua.find("player.swing_items") != std::string::npos);
     CHECK(mainLua.find("local firstPersonLift = firstPerson") == std::string::npos);
 

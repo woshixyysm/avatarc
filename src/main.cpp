@@ -60,8 +60,8 @@ static int runMain(int argc, char** argv) {
     std::string modelName = "main", ffmpegExe = "ffmpeg";
     std::string stripAccessoryRegex;
     bool noMetadataInherit = false;
-    double firstPersonArmLift = 0.0, firstPersonArmZ = 0.0, firstPersonArmScale = 1.0;
-    bool firstPersonArmModel = false, firstPersonArmNoAnim = false;
+    double firstPersonArmLift = 8.0, firstPersonArmZ = 0.0, firstPersonArmScale = 1.3;
+    bool firstPersonArmModel = false, firstPersonArmNoAnim = false, firstPersonArmAnimOpt = false;
     bool showCape = false, firstPersonWalkArms = false, noActionWheel = false;
     bool emitIr = false, noControllers = false, noTextures = false, strictMolang = false, strictQueries = false, keepVanilla = false;
     compileCmd->add_option("-i,--input", inDir, "YSM model folder (containing ysm.json or legacy main.json)")->required();
@@ -74,11 +74,12 @@ static int runMain(int argc, char** argv) {
     compileCmd->add_flag("--strict-queries", strictQueries, "Treat unmapped query.* names as errors");
     compileCmd->add_flag("--keep-vanilla", keepVanilla, "Do not hide the vanilla player model via vanilla_model.ALL");
     compileCmd->add_option("--ffmpeg", ffmpegExe, "ffmpeg executable used at compile time to convert WebP/AVIF textures to PNG")->default_val("ffmpeg");
-    compileCmd->add_option("--first-person-arm-lift", firstPersonArmLift, "First-person arm vertical matrix offset in pixels (applied pre-rotation)");
-    compileCmd->add_option("--first-person-arm-z", firstPersonArmZ, "First-person arm depth matrix offset in pixels (applied pre-rotation)");
-    compileCmd->add_option("--first-person-arm-scale", firstPersonArmScale, "First-person arm uniform scale applied to arm subtree in FP (default 1.0)");
+    compileCmd->add_option("--first-person-arm-lift", firstPersonArmLift, "First-person arm rigid lift in pixels (applied upward in FP, default 8)");
+    compileCmd->add_option("--first-person-arm-z", firstPersonArmZ, "First-person arm depth offset in pixels (default 0)");
+    compileCmd->add_option("--first-person-arm-scale", firstPersonArmScale, "First-person arm uniform scale around shoulder pivot in FP (default 1.3)");
     compileCmd->add_flag("--first-person-arm-model", firstPersonArmModel, "Treat model as a dedicated first-person arm model (visible only in first person)");
-    compileCmd->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Disable model animation sway on first-person arms (keep vanilla pose/swing)");
+    compileCmd->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Lock first-person arms to static bind pose (default on)");
+    compileCmd->add_flag("--first-person-arm-anim", firstPersonArmAnimOpt, "Allow model animation sway on first-person arms (opt out of static lock)");
     compileCmd->add_flag("--show-cape", showCape, "Keep the vanilla cape visible when hiding other vanilla models");
     compileCmd->add_flag("--first-person-walk-arms", firstPersonWalkArms, "Apply vanilla walking motion to custom first-person arms");
     compileCmd->add_flag("--no-action-wheel", noActionWheel, "Omit generated action-wheel Lua");
@@ -196,11 +197,12 @@ static int runMain(int argc, char** argv) {
     y2fShort->add_flag("--no-preserve-file", noPreserveFile, "Do not write preserve manifest");
     y2fShort->add_flag("--keep-vanilla", keepVanilla, "Do not hide vanilla player");
     y2fShort->add_flag("--no-textures", noTextures, "Do not embed textures");
-    y2fShort->add_option("--first-person-arm-lift", firstPersonArmLift, "First-person arm vertical matrix offset (px)");
-    y2fShort->add_option("--first-person-arm-z", firstPersonArmZ, "First-person arm depth matrix offset (px)");
-    y2fShort->add_option("--first-person-arm-scale", firstPersonArmScale, "First-person arm uniform scale (default 1)");
+    y2fShort->add_option("--first-person-arm-lift", firstPersonArmLift, "First-person arm rigid lift (px, default 8)");
+    y2fShort->add_option("--first-person-arm-z", firstPersonArmZ, "First-person arm depth offset (px, default 0)");
+    y2fShort->add_option("--first-person-arm-scale", firstPersonArmScale, "First-person arm uniform scale (default 1.3)");
     y2fShort->add_flag("--first-person-arm-model", firstPersonArmModel, "Dedicated first-person arm model (FP only)");
-    y2fShort->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Disable model arm sway in first person (keep swing)");
+    y2fShort->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Lock FP arms to static bind pose (default on)");
+    y2fShort->add_flag("--first-person-arm-anim", firstPersonArmAnimOpt, "Allow model animation sway on FP arms (opt out of lock)");
     addOptLevel(y2fShort);
     y2fShort->add_option("--model-scale", modelScale, "Uniform model scale factor (default 1.0)")
         ->default_val(1.0)->check(CLI::Range(0.01, 100.0));
@@ -324,7 +326,7 @@ static int runMain(int argc, char** argv) {
             opts.firstPersonArmZ = firstPersonArmZ;
             opts.firstPersonArmScale = firstPersonArmScale;
             opts.firstPersonArmModel = firstPersonArmModel;
-            opts.firstPersonArmNoAnim = firstPersonArmNoAnim;
+            opts.firstPersonArmNoAnim = firstPersonArmAnimOpt ? false : true;
             opts.showCape = showCape;
             opts.firstPersonWalkArms = firstPersonWalkArms;
             opts.includeActionWheel = !noActionWheel;

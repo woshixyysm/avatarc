@@ -22,11 +22,11 @@ struct ProjectOptions {
     bool strictQueries = false;
     std::string ffmpegExecutable = "ffmpeg";
     bool hideVanilla = true;
-    double firstPersonArmLift = 0.0;
+    double firstPersonArmLift = 8.0;
     double firstPersonArmZ = 0.0;
-    double firstPersonArmScale = 1.0;
+    double firstPersonArmScale = 1.3;
     bool firstPersonArmModel = false;
-    bool firstPersonArmNoAnim = false;
+    bool firstPersonArmNoAnim = true;
     bool showCape = false;
     bool firstPersonWalkArms = false;
     bool includeActionWheel = true;
