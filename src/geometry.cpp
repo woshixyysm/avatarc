@@ -792,31 +792,6 @@ AnimationConversionResult GeometryConverter::convertAnimations(
         return std::to_string(fallback);
     };
 
-    std::map<std::string, int> posChannelAnimCount;
-    for (const auto& root : animationRoots) {
-        if (!root.is_object() || !root.contains("animations") || !root["animations"].is_object()) continue;
-        for (auto ait = root["animations"].begin(); ait != root["animations"].end(); ++ait) {
-            const json& bs = (ait.value().is_object() && ait.value().contains("bones") && ait.value()["bones"].is_object()) ? ait.value()["bones"] : json::object();
-            for (auto bit = bs.begin(); bit != bs.end(); ++bit) {
-                if (bit.value().is_object() && bit.value().contains("position")) posChannelAnimCount[bit.key()]++;
-            }
-        }
-    }
-    auto numericScalar = [](const json& j, double& out) -> bool {
-        if (j.is_number()) { out = j.get<double>(); return std::isfinite(out); }
-        if (j.is_string()) {
-            const std::string s = j.get<std::string>();
-            if (s.empty()) return false;
-            char* end = nullptr;
-            double v = std::strtod(s.c_str(), &end);
-            if (!end || end == s.c_str()) return false;
-            while (*end) { if (!std::isspace(static_cast<unsigned char>(*end))) return false; ++end; }
-            out = v;
-            return std::isfinite(out);
-        }
-        return false;
-    };
-
     std::set<std::string> usedNames;
     for (const auto& root : animationRoots) {
         if (!root.is_object() || !root.contains("animations") || !root["animations"].is_object()) continue;
@@ -896,15 +871,6 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                             };
                             std::string interp = (val.is_object() && val.value("lerp_mode", std::string("linear")) == "catmullrom") ? "catmullrom" : "linear";
                             json dataPoints = json::array({data});
-                            if (channel == "position" && posChannelAnimCount[bone] == 1 && points.size() == 1 &&
-                                (!val.is_object() || (!val.contains("pre") && !val.contains("post")))) {
-                                double fx = 0, fy = 0, fz = 0;
-                                if (numericScalar(data["x"], fx) && numericScalar(data["y"], fy) && numericScalar(data["z"], fz)) {
-                                    // Figura's animPosition applies (-x, y, z); setPos writes position directly.
-                                    result.staticPositions.push_back({boneUuids.at(bone), -fx, fy, fz});
-                                    continue; // omit position keyframes: static setPos handles the offset
-                                }
-                            }
                             if (val.is_object() && val.contains("pre") && val.contains("post")) {
                                 json pv = vec3Value(val["post"], def);
                                 dataPoints.push_back({{"x", scalarLua(pv[0], def, fullName + "." + bone + "." + channel)}, {"y", scalarLua(pv[1], def, fullName + "." + bone + "." + channel)}, {"z", scalarLua(pv[2], def, fullName + "." + bone + "." + channel)}});
