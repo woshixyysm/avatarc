@@ -64,7 +64,7 @@ void testControllers() {
     auto badJson = json::parse(R"({"animation_controllers":{"c":{"states":{"a":{"transitions":{"missing":"1"}}}}}})");
     diags.clear(); AnimationController::fromJson(badJson, diags);
     CHECK(!hasErrors(diags) && !diags.empty());
-    auto implMul = compileMolang("0.5(10 + 20)");
+    auto implMul = compileMolang("0.5(v.x + 10)");
     CHECK(implMul.ok() && implMul.lua.find("*") != std::string::npos);
     auto parenAssign = compileMolang("(v.x=0)?0:1");
     CHECK(parenAssign.ok() && parenAssign.lua.find("v[\"x\"] = __av") != std::string::npos);
