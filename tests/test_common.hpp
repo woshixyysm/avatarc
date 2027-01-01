@@ -55,6 +55,7 @@ void testReview4Boundaries();
 void testMolangRuntimeContracts();
 void testReview6Boundaries();
 void testWheelAndLocomotionSlots();
+void testMetadataInheritance();
 
 inline json sampleGeometry() {
     return json::parse(R"({

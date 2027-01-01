@@ -968,4 +968,9 @@ AnimationConversionResult GeometryConverter::convertAnimations(
     return result;
 }
 
+// Exported wrapper around the internal bounded FFmpeg transcode helper for optional metadata icons.
+std::vector<unsigned char> transcodeAssetToPng(const std::filesystem::path& input, const std::string& ffmpegExe) {
+    return transcodeToPng(input, ffmpegExe);
+}
+
 } // namespace ysm2f

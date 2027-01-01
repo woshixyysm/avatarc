@@ -59,6 +59,7 @@ static int runMain(int argc, char** argv) {
     std::string inDir, outDir;
     std::string modelName = "main", ffmpegExe = "ffmpeg";
     std::string stripAccessoryRegex;
+    bool noMetadataInherit = false;
     double firstPersonArmLift = 0.0, firstPersonArmZ = 0.0, firstPersonArmScale = 1.0;
     bool firstPersonArmModel = false, firstPersonArmNoAnim = false;
     bool showCape = false, firstPersonWalkArms = false, noActionWheel = false;
@@ -84,6 +85,7 @@ static int runMain(int argc, char** argv) {
     compileCmd->add_option("--strip-accessories", stripAccessoryRegex, "Remove geometry bones whose names match this case-insensitive regex, including descendants");
     bool noPreserveFile = false;
     compileCmd->add_flag("--no-preserve-file", noPreserveFile, "Do not write/embed ysm_preserve.json for round-trip preservation");
+    compileCmd->add_flag("--no-metadata-inherit", noMetadataInherit, "Write an empty avatar.json instead of inheriting YesFigura-style card/owner metadata from ysm.json");
 
     // 2. Standalone Molang compiler (lex/parse/semantic/Lua)
     auto* molCmd = app.add_subcommand("molang", "Compile a Molang expression or script directly to Lua");
@@ -293,6 +295,7 @@ static int runMain(int argc, char** argv) {
             opts.showCape = showCape;
             opts.firstPersonWalkArms = firstPersonWalkArms;
             opts.includeActionWheel = !noActionWheel;
+    opts.inheritMetadata = !noMetadataInherit;
             opts.stripAccessoryRegex = stripAccessoryRegex;
             opts.emitPreserveMeta = !noPreserveFile;
             auto r = ProjectCompiler().compile(opts);

@@ -290,5 +290,195 @@ std::string generateWheelLua(const json& properties, const std::string& modelNam
     return lua.str();
 }
 
+namespace {
+
+std::string trimAscii(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && static_cast<unsigned char>(s[a]) <= 0x20) ++a;
+    while (b > a && static_cast<unsigned char>(s[b - 1]) <= 0x20) --b;
+    return s.substr(a, b - a);
+}
+
+// Strip Minecraft section-sign formatting codes (UTF-8 '§' + code byte, plus bare 0xA7 fallback)
+// so plain-text Figura Wardrobe labels/cards never display raw '§' sequences.
+std::string stripMcFormatting(const std::string& in) {
+    std::string out;
+    for (size_t i = 0; i < in.size();) {
+        const unsigned char c0 = static_cast<unsigned char>(in[i]);
+        if (c0 == 0xC2 && i + 1 < in.size() && static_cast<unsigned char>(in[i + 1]) == 0xA7) {
+            i += 2;
+            // Only skip a following ASCII formatting code byte — never eat the lead byte of a UTF-8 CJK character.
+            if (i < in.size() && static_cast<unsigned char>(in[i]) < 0x80) ++i;
+            continue;
+        }
+        // Advance whole UTF-8 code point at once so continuation bytes (0x80-0xBF, e.g. the A7 inside U+89C9)
+        // are never misread as a standalone Latin-1 section sign. 0xC2 itself is never a trail byte.
+        size_t n = 1;
+        if (c0 >= 0xC2 && c0 <= 0xDF) n = 2;
+        else if (c0 >= 0xE0 && c0 <= 0xEF) n = 3;
+        else if (c0 >= 0xF0 && c0 <= 0xF4) n = 4;
+        if (i + n > in.size()) n = 1;
+        for (size_t k = 0; k < n; ++k) out.push_back(in[i++]);
+    }
+    // Normalize line endings and collapse 3+ blank line runs
+    std::string norm;
+    for (size_t i = 0; i < out.size(); ++i) {
+        char ch = out[i];
+        if (ch == '\r') { if (i + 1 < out.size() && out[i + 1] == '\n') ++i; norm.push_back('\n'); }
+        else norm.push_back(ch);
+    }
+    std::string res;
+    int nl = 0;
+    for (char ch : norm) {
+        if (ch == '\n') { if (nl < 2) res.push_back(ch); ++nl; }
+        else { nl = 0; res.push_back(ch); }
+    }
+    return trimAscii(res);
+}
+
+std::string normHexColor(const std::string& raw) {
+    std::string s = trimAscii(raw);
+    if (s.size() != 4 && s.size() != 7) return "";
+    if (s[0] != '#') return "";
+    for (size_t i = 1; i < s.size(); ++i) {
+        char c = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return "";
+    }
+    std::string out = "#";
+    for (size_t i = 1; i < s.size(); ++i) {
+        char c = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
+        out.push_back(c);
+        if (s.size() == 4) out.push_back(c);
+    }
+    return out;
+}
+
+} // namespace
+
+json buildAvatarMetadata(const json& metadata) {
+    json out = json::object();
+    if (!metadata.is_object()) return out;
+    const json card = (metadata.contains("card") && metadata["card"].is_object()) ? metadata["card"] : json::object();
+
+    auto jsonString = [](const json& j) -> std::string { return j.is_string() ? j.get<std::string>() : std::string(); };
+    std::string name = stripMcFormatting(jsonString(metadata.value("name", json())));
+    if (!name.empty()) out["name"] = name;
+
+    std::string desc = stripMcFormatting(jsonString(metadata.value("description", json())));
+    if (desc.empty()) desc = stripMcFormatting(jsonString(metadata.value("tips", json())));
+    if (!desc.empty()) out["description"] = desc;
+
+    // Native Figura `authors` MUST be an array of strings (AvatarMetadataParser joins with '\n').
+    json authorsArr = json::array();
+    std::vector<std::string> names;
+    if (metadata.contains("authors") && metadata["authors"].is_array()) {
+        for (const auto& a : metadata["authors"]) {
+            std::string n = a.is_string() ? a.get<std::string>()
+                : (a.is_object() ? jsonString(a.value("name", json())) : std::string());
+            n = stripMcFormatting(n);
+            if (n.empty() || std::find(names.begin(), names.end(), n) != names.end()) continue;
+            names.push_back(n);
+            authorsArr.push_back(n);
+        }
+    }
+    if (names.empty()) {
+        std::string single = stripMcFormatting(jsonString(metadata.value("author", json())));
+        if (!single.empty()) { names.push_back(single); authorsArr.push_back(single); }
+    }
+    if (!names.empty()) {
+        out["authors"] = authorsArr;
+        out["author"] = names.front();
+    }
+
+    // Owner (所有者): prefer explicit metadata.owner (string or {name}); fall back to primary credited author.
+    // Note: this is credit/ownership text in metadata, NOT a forged Minecraft player UUID.
+    std::string owner = stripMcFormatting(jsonString(metadata.value("owner", json())));
+    if (owner.empty() && metadata.contains("owner") && metadata["owner"].is_object())
+        owner = stripMcFormatting(jsonString(metadata["owner"].value("name", json())));
+    if (owner.empty() && !names.empty()) owner = names.front();
+    if (!owner.empty()) out["owner"] = owner;
+
+    // Version must satisfy Figura's Version parser (numeric dotted core); strip leading v/V, default 1.0 like YesFigura.
+    std::string ver = trimAscii(jsonString(metadata.value("version", json())));
+    if (ver.size() >= 2 && (ver[0] == 'v' || ver[0] == 'V') && ver[1] >= '0' && ver[1] <= '9') ver = ver.substr(1);
+    static const std::regex verRe("^[0-9]+(\\.[0-9]+)*([+-][A-Za-z0-9.-]+)?$");
+    out["version"] = std::regex_match(ver, verRe) ? ver : std::string("1.0");
+
+    // Card accent color: YesFigura default #4a90d9 when model doesn't specify a valid hex color.
+    std::string color = normHexColor(jsonString(card.value("color", json())));
+    if (color.empty()) color = normHexColor(jsonString(metadata.value("color", json())));
+    out["color"] = color.empty() ? std::string("#4a90d9") : color;
+
+    // Card background: native Figura CardBackground enum values (metadata.background -> NBT "bg" and Wardrobe card background).
+    static const std::set<std::string> allowedBg = {"DEFAULT", "CHEESE", "CLOUDS", "COOKIE", "RAINBOW", "INSCRYPTION", "SPACE", "FADE"};
+    std::string bg = jsonString(card.value("background", json()));
+    if (bg.empty()) bg = jsonString(metadata.value("background", json()));
+    for (auto& ch : bg) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    bg = trimAscii(bg);
+    if (allowedBg.count(bg) && bg != "DEFAULT") out["background"] = bg;
+
+    // Native Figura badge color entries: AvatarMetadataParser copies any badge_color_* string key verbatim.
+    for (const json* src : {&metadata, &card}) {
+        if (!src->is_object()) continue;
+        for (auto it = src->begin(); it != src->end(); ++it)
+            if (it.key().rfind("badge_color_", 0) == 0 && it.value().is_string() && !it.value().get<std::string>().empty())
+                out[it.key()] = it.value().get<std::string>();
+    }
+
+    // Lossless credit/link/asset-license extension keys: Gson ignores unknown fields on AvatarMetadataParser.Metadata,
+    // so Figura loads cleanly while tools/users still have full author roles, contacts, links and model license.
+    if (metadata.contains("link") && metadata["link"].is_object() && !metadata["link"].empty()) out["link"] = metadata["link"];
+    if (metadata.contains("license") && (metadata["license"].is_object() || metadata["license"].is_string())) out["license"] = metadata["license"];
+    if (metadata.contains("authors") && metadata["authors"].is_array() && !metadata["authors"].empty()) out["author_details"] = metadata["authors"];
+    // Deliberately omit `autoScripts`: omitting it makes Figura initialize its default scripts (main.lua) cleanly.
+    return out;
+}
+
+bool findAvatarIconPng(const json& metadata, const std::filesystem::path& root, std::vector<unsigned char>& outBytes,
+                       const std::string& ffmpegExe) {
+    outBytes.clear();
+    if (!metadata.is_object()) return false;
+    std::vector<std::string> candidates;
+    auto pushStr = [&](const json& v) { if (v.is_string() && !v.get<std::string>().empty()) candidates.push_back(v.get<std::string>()); };
+    pushStr(metadata.value("avatar", json()));
+    pushStr(metadata.value("icon", json()));
+    if (metadata.contains("card") && metadata["card"].is_object()) pushStr(metadata["card"].value("icon", json()));
+    if (metadata.contains("authors") && metadata["authors"].is_array())
+        for (const auto& a : metadata["authors"]) if (a.is_object()) pushStr(a.value("avatar", json()));
+
+    static const unsigned char pngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    int transcodeAttempts = 0; // bound optional FFmpeg child spawns per avatar compile
+    for (const auto& rel : candidates) {
+        if (!isSafeRelativeResourcePath(rel)) continue;
+        // Optional asset probe: isolate diagnostics so a missing/rejected optional icon never fails compilation.
+        std::vector<Diagnostic> probeDiags;
+        std::filesystem::path resolved;
+        if (!resolveManifestPath(root, rel, "avatar_icon", probeDiags, resolved)) continue;
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(resolved, ec) || ec) continue;
+        const auto fsize = std::filesystem::file_size(resolved, ec);
+        if (ec || fsize < sizeof(pngSig) || fsize > 16ull * 1024ull * 1024ull) continue;
+        std::ifstream f(resolved, std::ios::binary);
+        if (!f) continue;
+        std::vector<unsigned char> bytes(static_cast<size_t>(fsize));
+        f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!f || f.gcount() != static_cast<std::streamsize>(bytes.size())) continue;
+        auto isPng = [](const std::vector<unsigned char>& b) {
+            if (b.size() < 8) return false;
+            for (size_t i = 0; i < 8; ++i) if (b[i] != pngSig[i]) return false;
+            return true;
+        };
+        if (isPng(bytes)) { outBytes = std::move(bytes); return true; }
+        // Model packs sometimes store AVIF/WebP/JPEG thumbnails with a .png suffix (e.g. ftypavif header).
+        // Normalize via bounded compile-time FFmpeg transcode so avatar.png is always genuine PNG; on failure skip cleanly.
+        if (transcodeAttempts < 2) {
+            ++transcodeAttempts;
+            std::vector<unsigned char> png = transcodeAssetToPng(resolved, ffmpegExe);
+            if (isPng(png)) { outBytes = std::move(png); return true; }
+        }
+    }
+    return false;
+}
+
 } // namespace project_internal
 } // namespace ysm2f

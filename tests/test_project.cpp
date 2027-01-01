@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "test_common.hpp"
+#include "../src/project_internal.hpp"
 
 void testProject() {
     auto dir = std::filesystem::current_path() / "test_work" / "sample_ysm";
@@ -307,5 +308,114 @@ void testManifestPathSecurity() {
             std::error_code rec;
             std::filesystem::remove(root / "linkout", rec); // remove symlink itself only
         }
+    }
+}
+
+
+namespace {
+std::string readTextForMetaTest(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+}
+
+void testMetadataInheritance() {
+    {
+        json md = json::parse(R"JSON({
+          "name": "§l§d古明地觉",
+          "tips": "§e第一行介绍\r\n\r\n\r\n§4注意版权",
+          "owner": "小明所有者",
+          "version": "v1.2",
+          "authors": [
+            {"name": "墓野奈奈", "role": "模型+动画+控制器", "comment": "别乱用", "avatar": "avatar/墓野奈奈.png", "contact": {"Bilibili": "12345"}},
+            {"name": "墓野奈奈"},
+            {"name": "协助作者"}
+          ],
+          "link": {"Bilibili": "https://example.invalid/12345"},
+          "license": {"type": "All Rights Reserved", "desc": "禁止商用"},
+          "card": {"color": "#AbC", "background": "space", "badge_color_star": "#ffcc00"}
+        })JSON");
+        json aj = project_internal::buildAvatarMetadata(md);
+        CHECK(aj.value("name", std::string()) == "古明地觉");
+        std::string desc = aj.value("description", std::string());
+        CHECK(desc.find("§") == std::string::npos && desc.find("第一行介绍") != std::string::npos && desc.find("\n\n\n") == std::string::npos);
+        CHECK(aj.contains("authors") && aj["authors"].is_array() && aj["authors"].size() == 2);
+        CHECK(aj["authors"][0].is_string() && aj["authors"][0].get<std::string>() == "墓野奈奈");
+        CHECK(aj.value("author", std::string()) == "墓野奈奈");
+        CHECK(aj.value("owner", std::string()) == "小明所有者");
+        CHECK(aj.value("version", std::string()) == "1.2");
+        CHECK(aj.value("color", std::string()) == "#aabbcc");
+        CHECK(aj.value("background", std::string()) == "SPACE");
+        CHECK(aj.value("badge_color_star", std::string()) == "#ffcc00");
+        CHECK(aj.contains("link") && aj["link"].value("Bilibili", std::string()).find("https://") == 0);
+        CHECK(aj.contains("license") && aj["license"].value("type", std::string()) == "All Rights Reserved");
+        CHECK(aj.contains("author_details") && aj["author_details"].size() == 3);
+        CHECK(!aj.contains("autoScripts"));
+
+        json md2 = json{{"authors", json::array({json{{"name", "原作者"}}})}, {"background", "not_a_bg"}};
+        json aj2 = project_internal::buildAvatarMetadata(md2);
+        CHECK(aj2.value("owner", std::string()) == "原作者");
+        CHECK(aj2.value("color", std::string()) == "#4a90d9");
+        CHECK(aj2.value("version", std::string()) == "1.0");
+        CHECK(!aj2.contains("background"));
+    }
+    {
+        auto dir = std::filesystem::current_path() / "test_work" / "meta_inherit_test";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir / "avatar", ec);
+        const std::string pngBytes = []() {
+            const std::string b64 = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAJUlEQVR4nGO8o2Hzn4ECwESJ5lEDIICJgULANGoAw2gYMFAeBgBfqwJfRSguBAAAAABJRU5ErkJggg==";
+            std::string bin; unsigned val = 0; int bits = -8;
+            const std::string tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            for (char c : b64) { if (c == '=') break; auto p = tbl.find(c); if (p == std::string::npos) continue;
+                val = (val << 6) | static_cast<unsigned>(p); bits += 6;
+                if (bits >= 0) { bin.push_back(static_cast<char>((val >> bits) & 0xFF)); bits -= 8; } }
+            return bin;
+        }();
+        writeFile(dir / "avatar/icon.png", pngBytes);
+        writeFile(dir / "outside_evil.png", pngBytes);
+        writeFile(dir / "models/main.json", sampleGeometry().dump());
+        writeFile(dir / "animations/main.animation.json", R"({"format_version":"1.8.0","animations":{}})");
+        json manifest = {
+            {"spec", 2},
+            {"metadata", {{"name", "§l测试模型"}, {"tips", "卡片描述"}, {"owner", "所有者甲"},
+                          {"authors", json::array({json{{"name", "作者A"}, {"avatar", "avatar/icon.png"}}})}}},
+            {"files", {{"player", {{"model", {{"main", "models/main.json"}}}, {"animation", {{"main", "animations/main.animation.json"}}}}}}},
+            {"properties", json::object()}
+        };
+        writeFile(dir / "ysm.json", manifest.dump(2));
+
+        ProjectOptions opts; opts.inputDir = dir; opts.outputDir = dir / "out1";
+        opts.compileControllers = false; opts.includeActionWheel = false; opts.embedTextures = false;
+        auto r = ProjectCompiler().compile(opts);
+        if (!r.ok()) for (const auto& d : r.diagnostics) std::cerr << d.format() << '\n';
+        CHECK(r.ok());
+        auto aj = json::parse(readTextForMetaTest(dir / "out1" / "avatar.json"));
+        CHECK(aj.value("name", std::string()) == "测试模型" && aj.value("owner", std::string()) == "所有者甲");
+        CHECK(aj.value("description", std::string()) == "卡片描述" && aj.value("color", std::string()) == "#4a90d9");
+        CHECK(std::filesystem::exists(dir / "out1" / "avatar.png"));
+        {
+            std::ifstream f1(dir / "out1" / "avatar.png", std::ios::binary), f2(dir / "avatar" / "icon.png", std::ios::binary);
+            std::string s1((std::istreambuf_iterator<char>(f1)), {}), s2((std::istreambuf_iterator<char>(f2)), {});
+            CHECK(!s1.empty() && s1 == s2);
+        }
+        bool listedIcon = false;
+        for (const auto& p : r.writtenFiles) if (p.filename() == "avatar.png") listedIcon = true;
+        CHECK(listedIcon);
+
+        manifest["metadata"]["authors"][0]["avatar"] = "../outside_evil.png";
+        writeFile(dir / "ysm.json", manifest.dump(2));
+        ProjectOptions optsEsc = opts; optsEsc.outputDir = dir / "out_escape";
+        auto rEsc = ProjectCompiler().compile(optsEsc);
+        CHECK(rEsc.ok());
+        CHECK(!std::filesystem::exists(dir / "out_escape" / "avatar.png"));
+
+        ProjectOptions optsNo = opts; optsNo.outputDir = dir / "out_no"; optsNo.inheritMetadata = false;
+        auto rNo = ProjectCompiler().compile(optsNo);
+        CHECK(rNo.ok());
+        auto ajNo = json::parse(readTextForMetaTest(dir / "out_no" / "avatar.json"));
+        CHECK(ajNo.is_object() && ajNo.empty());
+        std::filesystem::remove_all(dir, ec);
     }
 }

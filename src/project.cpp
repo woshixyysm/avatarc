@@ -851,8 +851,22 @@ end
         }
         writeText(bbPath, geo.bbmodel.dump()); // compact: embedded base64 textures make pretty-printing wasteful
         writeText(luaPath, avatarLua);
-        writeText(outDir / "avatar.json", "{}\n"); // Figura Wardrobe discovery requires only this JSON object.
+        // YesFigura-style metadata inheritance: carry model name/tips/authors/owner/card color/background/links/license
+        // into Figura's native avatar.json (plus avatar.png card icon), keeping JSON types Figura's Gson parser expects.
+        json avatarMeta = json::object();
+        if (options.inheritMetadata && manifest.contains("metadata") && manifest["metadata"].is_object())
+            avatarMeta = buildAvatarMetadata(manifest["metadata"]);
+        writeText(outDir / "avatar.json", avatarMeta.dump(2) + "\n");
         result.writtenFiles = {bbPath, luaPath, outDir / "avatar.json"};
+        bool wroteIcon = false;
+        if (options.inheritMetadata && manifest.contains("metadata") && manifest["metadata"].is_object()) {
+            std::vector<unsigned char> iconBytes;
+            if (findAvatarIconPng(manifest["metadata"], options.inputDir, iconBytes, options.ffmpegExecutable) &&
+                out::writeBytes(outDir / "avatar.png", iconBytes, &result.diagnostics, "project")) {
+                result.writtenFiles.push_back(outDir / "avatar.png");
+                wroteIcon = true;
+            }
+        }
         if (options.emitPreserveMeta) result.writtenFiles.push_back(outDir / "ysm_preserve.json");
         result.ir = {
             {"format", "ysm2figura-ir-v1"}, {"source_manifest", modern ? "ysm.json" : "legacy"},
@@ -860,7 +874,8 @@ end
             {"controllers", controllers.empty() ? json::array() : ctrlOut.ir},
             {"embedded_animations", animConv.animations.size()},
             {"embedded_textures", textures.size()},
-            {"generated_files", {"main.lua", options.modelName + ".bbmodel", "avatar.json"}}
+            {"generated_files", wroteIcon ? json::array({"main.lua", options.modelName + ".bbmodel", "avatar.json", "avatar.png"})
+                                                 : json::array({"main.lua", options.modelName + ".bbmodel", "avatar.json"})}
         };
         if (options.emitIr) {
             auto irPath = outDir / "ysm2figura.ir.json";

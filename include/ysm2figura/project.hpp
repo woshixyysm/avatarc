@@ -30,6 +30,7 @@ struct ProjectOptions {
     bool showCape = false;
     bool firstPersonWalkArms = false;
     bool includeActionWheel = true;
+    bool inheritMetadata = true;
     std::string stripAccessoryRegex;
 };
 

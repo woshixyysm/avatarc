@@ -26,6 +26,7 @@ int main() {
     testMolangRuntimeContracts();
     testReview6Boundaries();
     testWheelAndLocomotionSlots();
+    testMetadataInheritance();
     if (g_test_failures) { std::cerr << g_test_failures << " test(s) failed\n"; return 1; }
     std::cout << "All avatarc tests passed.\n";
     return 0;

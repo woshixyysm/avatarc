@@ -30,6 +30,10 @@ struct AnimationConversionResult {
     bool ok() const { return !hasErrors(diagnostics); }
 };
 
+// Compile-time FFmpeg transcode to verified PNG bytes (20 s timeout, 64 MiB stdout cap, argv-safe).
+// Used for non-PNG texture conversion and optional avatar card icon normalization; never called by generated Lua.
+std::vector<unsigned char> transcodeAssetToPng(const std::filesystem::path& input, const std::string& ffmpegExe = "ffmpeg");
+
 class GeometryConverter {
 public:
     GeometryResult convert(const json& bedrockGeometry, const GeometryOptions& options) const;

@@ -8,7 +8,7 @@ Generated avatars are standard Figura avatar directories containing `avatar.json
 
 ## Highlights
 
-- **YSM → Figura (`compile`)**: geometry, embedded PNG textures, keyframe animations, AOT-compiled animation controllers, first-person arm handling, optional action wheel, and round-trip preservation metadata.
+- **YSM → Figura (`compile`)**: geometry, embedded PNG textures, keyframe animations, AOT-compiled animation controllers, first-person arm handling, optional action wheel, round-trip preservation metadata, and YesFigura-style metadata inheritance into `avatar.json` (name/description/authors/owner/version/color/background/links/license) plus an `avatar.png` Wardrobe card icon (opt out with `--no-metadata-inherit`).
 - **AOT Molang compiler (`molang`)**: lexer, parser, semantic checks, and Lua code generation with deterministic numeric and Struct/Array semantics.
 - **Bidirectional & multi-format tooling**: `figura2ysm` / `f2y`, `to-bedrock` (including 1.8.0 `poly_mesh`), universal `model` converter (Java entity / Bedrock / Figura), `cpm2ysm` / `cpm2fig`, `mpm2ysm` / `mpm2fig`, `nbs2ysm` / `nbs2fig`, and `render-preview`.
 - **Hardened asset pipeline**: bounded ZIP extraction, fail-closed path/symlink containment, atomic output writes, and sandboxed WebP/AVIF-to-PNG FFmpeg transcoding at build time only (20 s timeout, 64 MiB output cap).

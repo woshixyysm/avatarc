@@ -14,7 +14,7 @@
 
 ## 主要功能
 
-- **YSM → Figura（`compile`）**：几何、内嵌 PNG 贴图、关键帧动画、AOT 控制器、第一人称手臂位置/缩放/挥动适配、可选轮盘（Action Wheel）以及用于无损回环的 `ysm_preserve.json` 保留清单。
+- **YSM → Figura（`compile`）**：几何、内嵌 PNG 贴图、关键帧动画、AOT 控制器、第一人称手臂位置/缩放/挥动适配、可选轮盘（Action Wheel）、用于无损回环的 `ysm_preserve.json` 保留清单，以及 **YesFigura 风格的元信息继承**（把模型名称、去 `§` 色码的描述、`authors` 作者列表、所有者 `owner`、版本、主题色、卡片背景与链接/许可证写进 `avatar.json`，并把作者头像/模型图标复制或转码为 Wardrobe 卡片图标 `avatar.png`；可用 `--no-metadata-inherit` 关闭，详见 [cli.md](cli.md)）。
 - **独立 Molang 编译器（`molang`）**：支持 `expr`、`program`、`chunk` 三种模式，具有确定性数值、`Struct` 嵌套表与稠密数组下标语义；支持 `--strict-molang`、`--strict-queries`。
 - **双向与多格式转换**：`figura2ysm` / `f2y`、`to-bedrock`（支持 1.12.0、1.16.0、旧版 1.11.0 与 1.8.0 `poly_mesh`）、通用模型转换 `model`（Java 实体 / 基岩 / Figura → YSM / Figura / 基岩）、`cpm2ysm` / `cpm2fig`、`mpm2ysm` / `mpm2fig`、`nbs2ysm` / `nbs2fig` 以及离线预览 `render-preview`。
 - **安全加固**：有界 ZIP 解压与流式写出、默认拒绝越界路径与符号链接逃逸、原子文件写入、WebP/AVIF 贴图仅在建模编译期通过 FFmpeg 转 PNG（20 秒硬超时 + 64 MiB 输出上限，独立读取线程防管道阻塞）。
