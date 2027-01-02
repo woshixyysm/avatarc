@@ -787,7 +787,11 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                     return os.str();
                 }
             }
-            return r.lua;
+            // Figura kills the avatar's entire Lua runtime (owner.luaRuntime = null) on ANY unhandled keyframe
+            // LuaError in Keyframe.evalCompile. Guard non-constant expressions with an internal pcall so a single
+            // bad expression/value type falls back to its default instead of killing all controllers/render hooks.
+            std::ostringstream fb; fb << std::setprecision(15) << fallback;
+            return "(function() local __ok, __r = pcall(function() return (" + r.lua + ") end); if __ok and type(__r) == \"number\" then return __r end; return " + fb.str() + " end)()";
         }
         return std::to_string(fallback);
     };
@@ -975,7 +979,7 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                         for (char ch : chunk) if (ch == '\n') ++lineCount;
                         combined += chunk;
                     }
-                    std::string body = "local v = _G.v or {}; local t = {}; local __fn = _G.__fn or {}\n" + combined;
+                    std::string body = "local v = _G.v or {}; local t = {}; local __fn = _G.__fn or {}\nlocal __tl_ok = pcall(function()\n" + combined + "\nend)\n";
                     bool hasLoop = anyUserLoop || body.find("while ") != std::string::npos || body.find("repeat") != std::string::npos;
                     if (!combined.empty() && (body.size() > 8000 || lineCount > 200 || hasLoop)) {
                         result.diagnostics.push_back({Severity::Warning, "animation.timeline",
