@@ -81,10 +81,30 @@ std::vector<json> loadAnimationFiles(const json& playerFiles, const std::filesys
         const auto& a = playerFiles["animation"];
         std::filesystem::path rp;
         if (a.is_object()) {
+            // Official YSM PLAYER_MAIN_ANIMATION_TYPES order (main first, arm second, then extra/tac/...).
+            // Official loads in this order and overwrites by animation name, and ExpressionSet.MAIN
+            // excludes only the "fp_arm" file. Non-listed custom keys are kept last for compatibility.
+            auto animPrio = [](const std::string& k) -> int {
+                if (k == "main") return 0;
+                if (k == "arm") return 1;
+                if (k == "extra") return 2;
+                if (k == "tac") return 3;
+                if (k == "carryon") return 4;
+                if (k == "parcool") return 5;
+                if (k == "swem") return 6;
+                if (k == "slashblade") return 7;
+                if (k == "tlm") return 8;
+                if (k == "immersive_melodies") return 9;
+                if (k == "irons_spell_books") return 10;
+                return 100;
+            };
             for (auto it = a.begin(); it != a.end(); ++it) {
                 if (!it.value().is_string()) continue;
-                int prio = it.key() == "main" ? 0 : (it.key() == "extra" ? 1 : 2);
-                if (resolveManifestPath(root, it.value().get<std::string>(), "animation." + it.key(), diags, rp)) prioritized.push_back({prio, rp});
+                const std::string& k = it.key();
+                if (k == "fp_arm") continue;
+                int prio = animPrio(k);
+                if (resolveManifestPath(root, it.value().get<std::string>(), "animation." + k, diags, rp))
+                    prioritized.push_back({prio, rp});
             }
         } else if (a.is_array()) {
             for (const auto& x : a) {
@@ -103,7 +123,7 @@ std::vector<json> loadAnimationFiles(const json& playerFiles, const std::filesys
                 if (pathToUtf8(entry.path().filename()).find("animation") != std::string::npos &&
                     entry.path().extension() == ".json") {
                     std::string fn = pathToUtf8(entry.path().filename());
-                    int prio = (fn.rfind("main.", 0) == 0) ? 0 : 2;
+                    int prio = (fn.rfind("main.", 0) == 0) ? 0 : ((fn.rfind("arm.", 0) == 0) ? 1 : 2);
                     std::filesystem::path canon;
                     if (containedCanonicalPath(root, entry.path(), canon)) prioritized.push_back({prio, canon});
                 }

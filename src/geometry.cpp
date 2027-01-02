@@ -796,13 +796,21 @@ AnimationConversionResult GeometryConverter::convertAnimations(
         return std::to_string(fallback);
     };
 
-    std::set<std::string> usedNames;
-    for (const auto& root : animationRoots) {
+    // Official YSM BakedAnimationCache.flatten merges same-named animations with put(name, anim):
+    // later animation files override earlier ones (e.g. arm.animation.json overrides main.animation.json).
+    std::map<std::string, std::size_t> lastRootForName;
+    for (std::size_t ri = 0; ri < animationRoots.size(); ++ri) {
+        const auto& r = animationRoots[ri];
+        if (!r.is_object() || !r.contains("animations") || !r["animations"].is_object()) continue;
+        for (auto ait = r["animations"].begin(); ait != r["animations"].end(); ++ait)
+            lastRootForName[ait.key()] = ri;
+    }
+    for (std::size_t ri = 0; ri < animationRoots.size(); ++ri) {
+        const auto& root = animationRoots[ri];
         if (!root.is_object() || !root.contains("animations") || !root["animations"].is_object()) continue;
         for (auto ait = root["animations"].begin(); ait != root["animations"].end(); ++ait) {
             std::string fullName = ait.key();
-            if (usedNames.count(fullName)) continue;
-            usedNames.insert(fullName);
+            if (lastRootForName[fullName] != ri) continue;
             const json& src = ait.value();
             std::string loop = "once"; // Bedrock default when loop is omitted is non-looping
             if (src.contains("loop")) {
