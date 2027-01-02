@@ -283,16 +283,19 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
         if (sw("hold") || sw("pre_hold") || sw("post_hold") || sw("use") || sw("pre_use") || sw("post_use")) return std::string("LOOP");
         return std::string("DECLARED");
     };
-    // Transient swing animations get a slightly higher slot priority than base/parallel layers so Figura
-    // overrides walk/idle arm rotations on the bones swing actually animates (merge=false per part) instead of
-    // summing rotations. Permanent parallel/hold layers stay at priority 0 so scale=0 visibility tracks on
-    // other parts are never masked by always-on high-priority pure-rotation tracks.
+    // Official YSM layer hierarchy main < hold < use < swing: upper pose layers override lower layers on
+    // shared arm/body bones (merge=false per part) instead of summing rotations (walk arm raise + bow/sword pose).
+    // Permanent parallel/pre_parallel and main stay at priority 0 so always-on rotation tracks never mask
+    // scale=0 visibility tracks on hair/accessory parts.
     auto slotPriority = [&](const std::string& cid) {
         std::string k = cid;
         for (auto& ch : k) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
         if (k.rfind("player.", 0) == 0) k = k.substr(7);
         else if (k.rfind("controller.", 0) == 0) k = k.substr(11);
-        return (k == "swing_items" || k == "swing") ? (kUniformSlotPriority + 10) : kUniformSlotPriority;
+        if (k == "swing_items" || k == "swing") return kUniformSlotPriority + 20;
+        if (k == "use") return kUniformSlotPriority + 10;
+        if (k == "hold_mainhand" || k == "hold_offhand") return kUniformSlotPriority + 5;
+        return kUniformSlotPriority;
     };
     auto restartOnSwing = [&](const std::string& cid, const std::string& anim) {
         std::string k = cid;

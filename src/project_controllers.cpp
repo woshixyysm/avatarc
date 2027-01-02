@@ -224,24 +224,46 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                 swingItems.push_back({nm, std::string(1, sep) + rest});
             }
             std::sort(swingItems.begin(), swingItems.end(), [](const SwingItemEntry& x, const SwingItemEntry& y) { return x.anim < y.anim; });
-            if (!swingItems.empty()) {
+            if (!swingItems.empty() || injectedFallbackSwingHand) {
+                auto holdC = [](const std::string& pat) { return std::string("ctrl.hold('mainhand', ") + luaQuote(pat) + ")"; };
+                std::vector<std::string> fullCond(swingItems.size());
+                for (size_t i = 0; i < swingItems.size(); ++i) {
+                    fullCond[i] = "ctrl.swing && !ctrl.playing_extra_animation && " + holdC(swingItems[i].pat);
+                }
                 json stMap = json::object();
                 json defaultTr = json::array();
                 for (size_t i = 0; i < swingItems.size(); ++i) {
+                    defaultTr.push_back(json{{"swing_" + std::to_string(i), fullCond[i]}});
+                }
+                for (size_t i = 0; i < swingItems.size(); ++i) {
                     std::string stName = "swing_" + std::to_string(i);
-                    json trObj = json::object();
-                    trObj[stName] = "ctrl.swing && !ctrl.playing_extra_animation && ctrl.hold('mainhand', " + luaQuote(swingItems[i].pat) + ")";
-                    defaultTr.push_back(trObj);
+                    // Official SwingPredicate re-evaluates held item every tick: allow switching directly to
+                    // another matching weapon's swing or to the default fallback while actively swinging,
+                    // and exit when this branch's weapon is no longer held or the animation has finished.
+                    // Do NOT exit merely on !ctrl.swing (vanilla swing flag lasts only ~0.3s).
+                    json trs = json::array();
+                    for (size_t j = 0; j < swingItems.size(); ++j) {
+                        if (j != i) trs.push_back(json{{"swing_" + std::to_string(j), fullCond[j]}});
+                    }
+                    if (injectedFallbackSwingHand) {
+                        std::string anyHold;
+                        for (const auto& e : swingItems) { if (!anyHold.empty()) anyHold += " || "; anyHold += holdC(e.pat); }
+                        std::string fbCond = "ctrl.swing && !ctrl.playing_extra_animation && !(" + anyHold + ")";
+                        trs.push_back(json{{"swing_fallback", fbCond}});
+                    }
+                    trs.push_back(json{{"default", "q.all_animations_finished || ctrl.playing_extra_animation || !(" + holdC(swingItems[i].pat) + ")"}});
                     stMap[stName] = {{"animations", json::array({swingItems[i].anim})}, {"blend_transition", 0.0},
-                                     {"transitions", json::array({json{{"default", "q.all_animations_finished"}}})}};
+                                     {"transitions", trs}};
                 }
                 if (injectedFallbackSwingHand) {
-                    // Official SwingPredicate order: item-specific swing:$/#/: branches are tested first;
-                    // if none match (including empty hand or uncovered items), fall back to the default
-                    // swing_hand animation (supplied from YSM built-in default animation library).
                     defaultTr.push_back(json{{"swing_fallback", "ctrl.swing && !ctrl.playing_extra_animation"}});
+                    json fbTrs = json::array();
+                    for (size_t i = 0; i < swingItems.size(); ++i) {
+                        fbTrs.push_back(json{{"swing_" + std::to_string(i), fullCond[i]}});
+                    }
+                    fbTrs.push_back(json{{"default", "ctrl.playing_extra_animation || q.all_animations_finished"}});
                     stMap["swing_fallback"] = {{"animations", json::array({"swing_hand"})}, {"blend_transition", 0.0},
-                        {"transitions", json::array({json{{"default", "ctrl.playing_extra_animation || q.all_animations_finished"}}})}};
+                        {"transitions", fbTrs}};
                 }
                 if (!defaultTr.empty()) {
                     stMap["default"] = {{"animations", json::array()}, {"blend_transition", 0.0}, {"transitions", defaultTr}};
