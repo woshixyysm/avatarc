@@ -284,46 +284,36 @@ end
 local __ysm_arm_bp = {}
 local __ysm_head_bp = {}
 function __ysm_setup_head_limit()
-  local root = models and (models.main or models[_G.__ysm_model_name])
-  -- Keep Head's vanilla ParentType; no first-person arm overrides here.
   local function walk(p)
     if p == nil then return nil end
-    if p.getName and p:getName() == 'Head' and p.getOffsetRot and p.setOffsetRot and p.setPreRender then return p end
+    if p.getName and p:getName() == 'Head' and p.setOffsetRot and p.setPreRender then return p end
     local ok, ch = pcall(function() return p:getChildren() end)
     if ok and type(ch) == 'table' then for _, c in pairs(ch) do local r = walk(c); if r then return r end end end
     return nil
   end
   local ok, head = pcall(function() return walk(models and (models.main or models[_G.__ysm_model_name])) end)
   if ok and head then
-    if not __ysm_head_bp[head] then
-      local okP, hbp = pcall(function() return head:getPos() end)
-      if okP and hbp then __ysm_head_bp[head] = {x = hbp.x or 0, y = hbp.y or 0, z = hbp.z or 0} end
-    end
-    local hbp = __ysm_head_bp[head]
     pcall(function()
       head:setPreRender(function(delta, renderMode, part)
-        pcall(function()
-          local v = part:getOffsetRot()
-          if v then
-            local cx = v.x or 0
-            if part.getTrueRot then
-              local tr = part:getTrueRot()
-              local tx = (tr and tr.x) or cx
-              local want = tx
-              if want > 45 then want = 45 elseif want < -45 then want = -45 end
-              cx = cx + (want - tx)
-            else
-              if cx > 45 then cx = 45 elseif cx < -45 then cx = -45 end
-            end
-            part:setOffsetRot(cx, v.y or 0, v.z or 0)
-          end
-          local op = part.getOffsetPivot and part:getOffsetPivot() or nil
-          if op and hbp and part.setPos then part:setPos(hbp.x - (op.x or 0), hbp.y - (op.y or 0), hbp.z - (op.z or 0)) end
-        end)
+        if part:getParentType() ~= 'Model' then pcall(function() part:setParentType('Model') end) end
+        part:setOffsetPos(0, 0, 0)
+        local okR, r = pcall(function() return player:getRot(delta) end)
+        if not okR or not r then okR, r = pcall(function() return player:getRot() end) end
+        local okB, by = pcall(function() return player:getBodyYaw(delta) end)
+        if not okB or by == nil then by = r and (r.y or 0) or 0 end
+        if r then
+          local yaw = ((tonumber(r.y) or 0) - (tonumber(by) or 0) + 180) % 360 - 180
+          local pitch = tonumber(r.x) or 0
+          if yaw > 80 then yaw = 80 elseif yaw < -80 then yaw = -80 end
+          if pitch > 60 then pitch = 60 elseif pitch < -60 then pitch = -60 end
+          -- Absolute offset (same sign mapping as Figura PartData.rot: -xRot, -yRot), never accumulates.
+          part:setOffsetRot(-pitch, -yaw, 0)
+        end
       end)
     end)
   end
 end
+
 __ysm_reset_parent_types(models and (models.main or models[_G and _G.__ysm_model_name]))
 __ysm_setup_head_limit()
 -- Generic first-person arm handling: per-bone static local matrix lock (blocks all animPos/animRot/animScale
