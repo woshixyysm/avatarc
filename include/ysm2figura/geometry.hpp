@@ -56,7 +56,7 @@ public:
     AnimationConversionResult convertAnimations(
         const std::vector<json>& animationRoots,
         const std::map<std::string, std::string>& boneUuids,
-        bool strictMolang = false, int optLevel = 2, std::vector<ScaleVisibilityBinding>* visOut = nullptr, const json* outlinerForLocators = nullptr) const;
+        bool strictMolang = false, int optLevel = 2, std::vector<ScaleVisibilityBinding>* visOut = nullptr) const;
 };
 
 } // namespace ysm2f

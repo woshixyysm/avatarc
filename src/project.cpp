@@ -200,7 +200,7 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
         }
     }
     std::vector<ScaleVisibilityBinding> visBindings;
-    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel, &visBindings, &geo.bbmodel["outliner"]);
+    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel, &visBindings);
     result.diagnostics.insert(result.diagnostics.end(), animConv.diagnostics.begin(), animConv.diagnostics.end());
     geo.bbmodel["animations"] = animConv.animations;
     if (options.modelScale != 1.0) scaleFiguraBbmodel(geo.bbmodel, options.modelScale);
