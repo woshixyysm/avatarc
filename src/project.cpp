@@ -377,6 +377,7 @@ local function __ysm_ensure_arm_clean()
         -- Keep the arm's native ParentType (LeftArm/RightArm): Figura's FP PartFilterScheme.LEFT_ARM/RIGHT_ARM
         -- only marks prev=true under a part with that exact ParentType; forcing 'Model' (None) leaves prev=false,
         -- which makes FP hand rendering void the arm matrices (invisible first-person arms).
+        part:setOffsetRot(0, 0, 0) -- clear vanilla rot added by applyVanillaTransforms (walk/sneak/bow stacking)
         local targetPt = nm
         if part:getParentType() ~= targetPt then part:setParentType(targetPt) end
         if not fp then
@@ -408,6 +409,17 @@ local function __ysm_ensure_arm_clean()
   end
 end
 pcall(__ysm_ensure_arm_clean)
+-- With arm ParentType = LeftArm/RightArm, Figura applyVanillaTransforms adds vanilla arm rotations on top of
+-- keyframed arm rotations unless overrideVanillaRot() (animationOverride bit 1) is set by a playing channel.
+-- Enabling overrideRot on all avatar animations makes arm keyframe tracks win over vanilla walk/bow/attack poses
+-- while keeping vanilla pivot positioning (overridePos untouched) used by first-person arm placement.
+pcall(function()
+  if animations and animations.getAnimations then
+    for _, a in ipairs(animations:getAnimations()) do
+      pcall(function() a:setOverrideRot(true) end)
+    end
+  end
+end)
 )LUA";
     avatarLua += "_G.v = _G.v or {}; v = _G.v; local v = _G.v\n";
     avatarLua += "_G.__ysm = _G.__ysm or { time = 0 }\n";
