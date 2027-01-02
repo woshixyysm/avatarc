@@ -271,9 +271,9 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     -- Figura's matrix-only pass (which builds RightItemPivot/LeftItemPivot matrices for held items) runs
     -- applyVanillaTransforms WITHOUT preRender, so vanilla arm walk/swing/item pose would still drive the held
     -- sword/item even when preRender cleared it for the visible model. Item pivots keep their own parent types.
-    local keepRoot = (pt == 'Head') and (nm == pt)
+    local keepRoot = false
     local keepPivot = (pt == 'RightItemPivot' or pt == 'LeftItemPivot')
-    local keepArm = (pt == 'LeftArm' or pt == 'RightArm')
+    local keepArm = false
     if not keepRoot and not keepPivot and not keepArm then
       pcall(function() part:setParentType('Model') end)
     end
@@ -372,24 +372,18 @@ local function __ysm_ensure_arm_clean()
       end
       local prevFp = false
       p:setPreRender(function(delta, renderMode, part)
-        local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
-        local fp = (okCam and camFp) and true or false
-        -- Keep the arm's native ParentType (LeftArm/RightArm): Figura's FP PartFilterScheme.LEFT_ARM/RIGHT_ARM
-        -- only marks prev=true under a part with that exact ParentType; forcing 'Model' (None) leaves prev=false,
-        -- which makes FP hand rendering void the arm matrices (invisible first-person arms).
-        part:setOffsetRot(0, 0, 0) -- clear vanilla rot added by applyVanillaTransforms (walk/sneak/bow stacking)
-        local targetPt = nm
-        if part:getParentType() ~= targetPt then part:setParentType(targetPt) end
+        local fp = (renderMode == 'FIRST_PERSON' or renderMode == 'FIRST_PERSON_WORLD')
+        part:setOffsetRot(0, 0, 0)
         if not fp then
-          -- Third-person: also drop vanilla pivot/pos/scale offsets added by applyVanillaTransforms
-          -- (vanilla crouch shifts arm pivot and causes displaced arms on our crouched skeleton).
           pcall(function() part:setOffsetPos(0, 0, 0); part:setOffsetPivot(0, 0, 0); part:setOffsetScale(1, 1, 1) end)
+          if part:getParentType() ~= 'Model' then pcall(function() part:setParentType('Model') end) end
           if prevFp then
             prevFp = false
             for _, bp in ipairs(sub) do pcall(function() bp:setPos(bp:getPos()) end) end
           end
           return
         end
+        pcall(function() part:setParentType(nm) end)
         prevFp = true
         if _G.__ysm_first_person_arm_no_anim ~= false then
           local lift = tonumber(_G.__ysm_first_person_arm_lift) or 8
@@ -416,6 +410,34 @@ pcall(__ysm_ensure_arm_clean)
 -- keyframed arm rotations unless overrideVanillaRot() (animationOverride bit 1) is set by a playing channel.
 -- Enabling overrideRot on all avatar animations makes arm keyframe tracks win over vanilla walk/bow/attack poses
 -- while keeping vanilla pivot positioning (overridePos untouched) used by first-person arm placement.
+-- FP-only ParentType window: arm ParentType becomes LeftArm/RightArm only during FP child traversal; restored to Model afterwards.
+pcall(function()
+  local root = models and (models.main or models[_G and _G.__ysm_model_name])
+  if not root or not root.setPreRender or not root.setPostRender then return end
+  local armMap = {}
+  local function walk(p)
+    if not p then return end
+    local okN, nm = pcall(function() return p:getName() end)
+    if okN and (nm == 'LeftArm' or nm == 'RightArm') and not armMap[nm] then armMap[nm] = p end
+    local ok, ch = pcall(function() return p:getChildren() end)
+    if ok and type(ch) == 'table' then for _, c in pairs(ch) do walk(c) end end
+  end
+  walk(root)
+  root:setPreRender(function(delta, renderMode, part)
+    local fpPass = (renderMode == 'FIRST_PERSON' or renderMode == 'FIRST_PERSON_WORLD')
+    for nm, p in pairs(armMap) do
+      pcall(function()
+        local want = fpPass and nm or 'Model'
+        if p:getParentType() ~= want then p:setParentType(want) end
+      end)
+    end
+  end)
+  root:setPostRender(function(delta, renderMode, part)
+    for _, p in pairs(armMap) do
+      pcall(function() if p:getParentType() ~= 'Model' then p:setParentType('Model') end end)
+    end
+  end)
+end)
 pcall(function()
   if animations and animations.getAnimations then
     for _, a in ipairs(animations:getAnimations()) do

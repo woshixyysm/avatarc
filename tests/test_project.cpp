@@ -165,7 +165,8 @@ void testProject() {
     auto fullBb = ProjectCompiler::loadJsonFile(dir / "out_full/main.bbmodel");
     CHECK(fullBb["elements"].size() == 4);
     CHECK(fullLua.find("_G.__ysm_wheel_stop_extra") != std::string::npos);
-    CHECK(fullLua.find("local keepRoot = (pt == 'Head') and (nm == pt)") != std::string::npos);
+    CHECK(fullLua.find("local keepRoot = false") != std::string::npos);
+    CHECK(fullLua.find("root:setPostRender(function(delta, renderMode, part)") != std::string::npos);
     CHECK(fullLua.find("function __ysm_set_arm_parent_types(") == std::string::npos);
     CHECK(fullLua.find("__ysm_set_arm_parent_types(") == std::string::npos);
     CHECK(fullLua.find("not a:isStopped()") != std::string::npos);
