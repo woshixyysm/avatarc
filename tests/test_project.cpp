@@ -86,9 +86,9 @@ void testProject() {
     CHECK(mainLua.find("_G.__ysm_first_person_arm_lift = 6") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_arm_no_anim = true") != std::string::npos);
     CHECK(mainLua.find("_G.__ysm_first_person_arm_scale = 1.25") != std::string::npos);
-    CHECK(mainLua.find("bp:setMatrix(m)") != std::string::npos);
+    CHECK(mainLua.find("bp:setOffsetScale(sx, sy, sz)") != std::string::npos);
     CHECK(mainLua.find("directKids") == std::string::npos);
-    CHECK(mainLua.find("m:rotate(d.rx, d.ry, d.rz)") != std::string::npos);
+    CHECK(mainLua.find("_G.__ysm_fp_anim_bones") != std::string::npos);
     CHECK(mainLua.find("__ysm_set_arm_parent_types") == std::string::npos);
     CHECK(mainLua.find("setRenderRightArm(nil)") != std::string::npos);
     CHECK(mainLua.find("__ysm_sync_fp_arm_pass") == std::string::npos);

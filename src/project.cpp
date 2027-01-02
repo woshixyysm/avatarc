@@ -259,6 +259,47 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     }
     avatarLua += std::string("_G.__ysm_first_person_arm_no_anim = ") + (options.firstPersonArmNoAnim ? "true\n" : "false\n");
     avatarLua += std::string("_G.__ysm_first_person_walk_arms = ") + (options.firstPersonWalkArms ? "true\n" : "false\n");
+    // Bones driven by the model's dedicated fp_arm animation domain (official YSM first-person arm domain).
+    // During FP bind-pose lock these bones still play FP-specific tracks; body-only animation channels are filtered.
+    {
+        std::set<std::string> fpBones;
+        std::vector<Diagnostic> fpDiags;
+        auto lowStr = [](std::string s) {
+            for (auto& ch : s) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+            return s;
+        };
+        if (playerFiles.is_object() && playerFiles.contains("animation") && playerFiles["animation"].is_object()) {
+            const auto& am = playerFiles["animation"];
+            if (am.contains("fp_arm") && am["fp_arm"].is_string()) {
+                std::filesystem::path fpFile;
+                if (resolveManifestPath(root, am["fp_arm"].get<std::string>(), "animation.fp_arm", fpDiags, fpFile)) {
+                    try {
+                        json fdoc = loadJsonFile(fpFile);
+                        if (fdoc.is_object() && fdoc.contains("animations") && fdoc["animations"].is_object()) {
+                            for (auto ait = fdoc["animations"].begin(); ait != fdoc["animations"].end(); ++ait) {
+                                const json& av = ait.value();
+                                if (!av.is_object() || !av.contains("bones") || !av["bones"].is_object()) continue;
+                                for (auto bit = av["bones"].begin(); bit != av["bones"].end(); ++bit) {
+                                    std::string bn = bit.key();
+                                    if (!geo.boneUuids.count(bn)) {
+                                        std::string want = lowStr(bn);
+                                        bn.clear();
+                                        for (const auto& kv : geo.boneUuids) {
+                                            if (lowStr(kv.first) == want) { bn = kv.first; break; }
+                                        }
+                                    }
+                                    if (!bn.empty() && geo.boneUuids.count(bn)) fpBones.insert(bn);
+                                }
+                            }
+                        }
+                    } catch (...) {}
+                }
+            }
+        }
+        avatarLua += "_G.__ysm_fp_anim_bones = {";
+        for (const auto& bn : fpBones) avatarLua += "[" + luaQuote(bn) + "]=true,";
+        avatarLua += "}\n";
+    }
     // View-layer glue (preRender matrix hooks, ParentType writes) keeps guarded boundaries and per-render
     // held-item visibility: engine item layers and bone customizations can interact per render pass, whereas
     // controller/entity-state helpers above/below use direct verified calls.
@@ -352,45 +393,44 @@ local function __ysm_ensure_arm_clean()
         if ok and type(ch) == 'table' then for _, c in pairs(ch) do collect(c) end end
       end
       collect(p)
-      local st = {}
-      for _, bp in ipairs(sub) do
-                local piv, rot, sc, pos = bp:getPivot(), bp:getRot(), bp:getScale(), bp:getPos()
-        st[bp] = {px = piv.x or 0, py = piv.y or 0, pz = piv.z or 0,
-                  ox = (pos and pos.x) or 0, oy = (pos and pos.y) or 0, oz = (pos and pos.z) or 0,
-                  rx = rot.x or 0, ry = rot.y or 0, rz = rot.z or 0,
-                  sx = sc.x or 1, sy = sc.y or 1, sz = sc.z or 1}                  rx = rot.x or 0, ry = rot.y or 0, rz = rot.z or 0,
-                  sx = sc.x or 1, sy = sc.y or 1, sz = sc.z or 1}
+      local function resetOff()
+        for _, bp in ipairs(sub) do
+          pcall(function() bp:setOffsetRot(0, 0, 0); bp:setOffsetScale(1, 1, 1) end)
+        end
       end
-      local prevFp = false
+      local function invScale(v)
+        v = tonumber(v) or 1
+        if math.abs(v) < 0.0001 then return 1 end
+        return 1 / v
+      end
       p:setPreRender(function(delta, renderMode, part)
         local fp = (renderMode == 'FIRST_PERSON' or renderMode == 'FIRST_PERSON_WORLD')
-        part:setOffsetRot(0, 0, 0)
         if not fp then
-          pcall(function() part:setOffsetPivot(0, 0, 0); part:setOffsetScale(1, 1, 1) end)
+          resetOff()
           if part:getParentType() ~= 'Model' then pcall(function() part:setParentType('Model') end) end
-          if prevFp then
-            prevFp = false
-            for _, bp in ipairs(sub) do pcall(function() bp:setPos(bp:getPos()) end) end
-          end
           return
         end
         pcall(function() part:setParentType(nm) end)
-        prevFp = true
         if _G.__ysm_first_person_arm_no_anim ~= false then
-          local lift = tonumber(_G.__ysm_first_person_arm_lift) or 8
-          local fwd = tonumber(_G.__ysm_first_person_arm_z) or 0
-          local sc = tonumber(_G.__ysm_first_person_arm_scale) or 1.0
+          local keep = _G.__ysm_fp_anim_bones or {}
+          local rsc = tonumber(_G.__ysm_first_person_arm_scale) or 1.0
           for _, bp in ipairs(sub) do
-            local d = st[bp]
-            local isRoot = (bp == p)
-            local m = bp:getPositionMatrix():copy():reset()
-            m:translate(-d.px, -d.py, -d.pz)
-            local k = isRoot and sc or 1
-            m:scale(d.sx * k, d.sy * k, d.sz * k)
-            m:rotate(d.rx, d.ry, d.rz)
-            m:translate(d.ox + d.px, d.oy + d.py + (isRoot and -lift or 0), d.oz + d.pz + (isRoot and fwd or 0))
-            bp:setMatrix(m)
+            local ok, bn = pcall(function() return bp:getName() end)
+            if ok and bn and keep[bn] then
+              pcall(function() bp:setOffsetRot(0, 0, 0); bp:setOffsetScale(1, 1, 1) end)
+            else
+              pcall(function()
+                local ar = bp:getAnimRot()
+                local as = bp:getAnimScale()
+                bp:setOffsetRot(0 - (ar.x or 0), 0 - (ar.y or 0), 0 - (ar.z or 0))
+                local sx, sy, sz = invScale(as.x), invScale(as.y), invScale(as.z)
+                if bp == part then sx, sy, sz = sx * rsc, sy * rsc, sz * rsc end
+                bp:setOffsetScale(sx, sy, sz)
+              end)
+            end
           end
+        else
+          resetOff()
         end
       end)
     end
