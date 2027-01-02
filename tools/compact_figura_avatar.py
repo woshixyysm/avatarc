@@ -164,7 +164,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--avatar-dir', required=True)
     ap.add_argument('--bb-model', default='main', help='bbmodel stem (default: main)')
-    ap.add_argument('--geom-snap', type=float, default=0.25)
+    ap.add_argument('--geom-snap', type=float, default=0.0, help='Grid snap for cube from/to; keep 0 to avoid merging anti-zfight layer offsets')
     ap.add_argument('--rot-rdp', type=float, default=1.0)
     ap.add_argument('--rot-snap', type=float, default=0.5)
     ap.add_argument('--pos-rdp', type=float, default=0.3)
