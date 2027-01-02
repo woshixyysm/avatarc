@@ -363,16 +363,18 @@ local function __ysm_ensure_arm_clean()
       collect(p)
       local st = {}
       for _, bp in ipairs(sub) do
-        local piv, rot, sc = bp:getPivot(), bp:getRot(), bp:getScale()
+                local piv, rot, sc, pos = bp:getPivot(), bp:getRot(), bp:getScale(), bp:getPos()
         st[bp] = {px = piv.x or 0, py = piv.y or 0, pz = piv.z or 0,
+                  ox = (pos and pos.x) or 0, oy = (pos and pos.y) or 0, oz = (pos and pos.z) or 0,
                   rx = rot.x or 0, ry = rot.y or 0, rz = rot.z or 0,
+                  sx = sc.x or 1, sy = sc.y or 1, sz = sc.z or 1}                  rx = rot.x or 0, ry = rot.y or 0, rz = rot.z or 0,
                   sx = sc.x or 1, sy = sc.y or 1, sz = sc.z or 1}
       end
       local prevFp = false
       p:setPreRender(function(delta, renderMode, part)
         local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
         local fp = (okCam and camFp) and true or false
-        local targetPt = fp and nm or 'Model'
+        local targetPt = 'Model'
         if part:getParentType() ~= targetPt then part:setParentType(targetPt) end
         if not fp then
           if prevFp then
@@ -385,7 +387,7 @@ local function __ysm_ensure_arm_clean()
         if _G.__ysm_first_person_arm_no_anim ~= false then
           local lift = tonumber(_G.__ysm_first_person_arm_lift) or 8
           local fwd = tonumber(_G.__ysm_first_person_arm_z) or 0
-          local sc = tonumber(_G.__ysm_first_person_arm_scale) or 1.3
+          local sc = tonumber(_G.__ysm_first_person_arm_scale) or 1.0
           for _, bp in ipairs(sub) do
             local d = st[bp]
             local isRoot = (bp == p)
@@ -394,7 +396,7 @@ local function __ysm_ensure_arm_clean()
             local k = isRoot and sc or 1
             m:scale(d.sx * k, d.sy * k, d.sz * k)
             m:rotate(d.rx, d.ry, d.rz)
-            m:translate(d.px, d.py + (isRoot and -lift or 0), d.pz + (isRoot and fwd or 0))
+            m:translate(d.ox + d.px, d.oy + d.py + (isRoot and -lift or 0), d.oz + d.pz + (isRoot and fwd or 0))
             bp:setMatrix(m)
           end
         end
@@ -762,6 +764,13 @@ local function __update_ctrl_state()
   local mhId = (mh and mh.id) and tostring(mh.id) or ''
   C.hold = (mhId ~= '' and mhId ~= 'minecraft:air') and 1 or 0
   C.swing = (player:isSwingingArm() and not sleeping) and 1 or 0
+  do
+    local swT = (C.swing == 1) and (tonumber(player:getSwingTime()) or 0) or 0
+    local prevT = tonumber(rawget(_G, '__ysm_prev_swing_t') or -1) or -1
+    local isNew = (C.swing == 1) and (prevT < 0 or swT < prevT or (swT == 0 and prevT ~= 0))
+    rawset(_G, '__ysm_prev_swing_t', C.swing == 1 and swT or -1)
+    C.swing_new = isNew and 1 or 0
+  end
   C.playing_extra_animation = (type(_G.__ysm_extra_playing) == 'function') and _G.__ysm_extra_playing() or 0
 end
 )LUA";

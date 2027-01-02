@@ -24,7 +24,7 @@ struct ProjectOptions {
     bool hideVanilla = true;
     double firstPersonArmLift = 8.0;
     double firstPersonArmZ = 0.0;
-    double firstPersonArmScale = 1.3;
+    double firstPersonArmScale = 1.0;
     bool firstPersonArmModel = false;
     bool firstPersonArmNoAnim = true;
     bool showCape = false;

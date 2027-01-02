@@ -283,9 +283,17 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
         if (sw("hold") || sw("pre_hold") || sw("post_hold") || sw("use") || sw("pre_use") || sw("post_use")) return std::string("LOOP");
         return std::string("DECLARED");
     };
+    auto restartOnSwing = [&](const std::string& cid, const std::string& anim) {
+        std::string k = cid;
+        for (auto& ch : k) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+        if (k.rfind("player.", 0) == 0) k = k.substr(7);
+        else if (k.rfind("controller.", 0) == 0) k = k.substr(11);
+        if (k != "swing_items" && k != "swing") return false;
+        return slotLoopMode(cid, anim) == "ONCE";
+    };
     // Once a non-looping animation finishes on its own (ONCE stops in Figura, HOLD enters HOLDING), do not
     // restart it every tick; continuous LOOP handles are restarted only if unexpectedly stopped.
-    lua << "local function __sync_slot(cid, a, w0, prio, zn, lm)\n"
+    lua << "local function __sync_slot(cid, a, w0, prio, zn, lm, rs)\n"
             "  if not a then return end\n"
             "  lm = lm or 'DECLARED'\n"
             "  local l = __watch[cid] or {}\n"
@@ -301,6 +309,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
             "    a:setBlend(from)\n"
             "    if it0 then it0.w = w0; it0.from = from; it0.zn = zn else table.insert(l, { a = a, w = w0, from = from, zn = zn }) end\n"
             "  else\n"
+            "    if rs and ((__ysm_ctrl and __ysm_ctrl[\"swing_new\"]) or 0) == 1 and not __wheel_owns(a) then a:stop(); a:play() end\n"
             "    if not __wheel_owns(a) then a:setPriority(prio) end\n"
             "    it0.w = w0\n"
             "    if __trans_factor(cid) >= 1 then it0.from = w0 end\n"
@@ -308,7 +317,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
             "end\n";
     if (options_.optLevel < 3) {
         lua << "local function __apply_slots(cid, key, t, delta)\n"
-               "  for _, s in ipairs(__slots[key] or {}) do __sync_slot(cid, __get_anim(s.n), s.w(t, delta), s.p, s.z, s.l) end\n"
+               "  for _, s in ipairs(__slots[key] or {}) do __sync_slot(cid, __get_anim(s.n), s.w(t, delta), s.p, s.z, s.l, s.r) end\n"
                "end\n";
     }
     // Compile each slot weight expression ONCE into a closure parameterised on (t, delta) and share it
@@ -326,6 +335,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
                     lua << "{n = " << luaQuote(a.animation) << ", p = " << kUniformSlotPriority
                         << ", z = " << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false")
                         << ", l = " << luaQuote(slotLoopMode(c.id, a.animation))
+                        << ", r = " << (restartOnSwing(c.id, a.animation) ? "true" : "false")
                         << ", w = function(t, delta) return __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << ") end}";
                 }
                 lua << "}\n";
@@ -336,7 +346,8 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
                         << ", a, __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << "), "
                         << kUniformSlotPriority << ", "
                         << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false") << ", "
-                        << luaQuote(slotLoopMode(c.id, a.animation)) << ") end\n";
+                        << luaQuote(slotLoopMode(c.id, a.animation)) << ", "
+                        << (restartOnSwing(c.id, a.animation) ? "true" : "false") << ") end\n";
                 }
             };
             lua << "__enter_fn[" << key << "] = function()\n";
