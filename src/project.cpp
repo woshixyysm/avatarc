@@ -295,8 +295,8 @@ function __ysm_setup_head_limit()
   if ok and head then
     pcall(function()
       head:setPreRender(function(delta, renderMode, part)
+        pcall(function()
         if part:getParentType() ~= 'Model' then pcall(function() part:setParentType('Model') end) end
-        part:setOffsetPos(0, 0, 0)
         local okR, r = pcall(function() return player:getRot(delta) end)
         if not okR or not r then okR, r = pcall(function() return player:getRot() end) end
         local okB, by = pcall(function() return player:getBodyYaw(delta) end)
@@ -309,6 +309,7 @@ function __ysm_setup_head_limit()
           -- Absolute offset (same sign mapping as Figura PartData.rot: -xRot, -yRot), never accumulates.
           part:setOffsetRot(-pitch, -yaw, 0)
         end
+        end)
       end)
     end)
   end
@@ -365,7 +366,7 @@ local function __ysm_ensure_arm_clean()
         local fp = (renderMode == 'FIRST_PERSON' or renderMode == 'FIRST_PERSON_WORLD')
         part:setOffsetRot(0, 0, 0)
         if not fp then
-          pcall(function() part:setOffsetPos(0, 0, 0); part:setOffsetPivot(0, 0, 0); part:setOffsetScale(1, 1, 1) end)
+          pcall(function() part:setOffsetPivot(0, 0, 0); part:setOffsetScale(1, 1, 1) end)
           if part:getParentType() ~= 'Model' then pcall(function() part:setParentType('Model') end) end
           if prevFp then
             prevFp = false
