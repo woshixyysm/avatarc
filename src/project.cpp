@@ -381,6 +381,9 @@ local function __ysm_ensure_arm_clean()
         local targetPt = nm
         if part:getParentType() ~= targetPt then part:setParentType(targetPt) end
         if not fp then
+          -- Third-person: also drop vanilla pivot/pos/scale offsets added by applyVanillaTransforms
+          -- (vanilla crouch shifts arm pivot and causes displaced arms on our crouched skeleton).
+          pcall(function() part:setOffsetPos(0, 0, 0); part:setOffsetPivot(0, 0, 0); part:setOffsetScale(1, 1, 1) end)
           if prevFp then
             prevFp = false
             for _, bp in ipairs(sub) do pcall(function() bp:setPos(bp:getPos()) end) end
