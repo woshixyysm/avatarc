@@ -70,7 +70,7 @@ def simplify_tracks(bb, rot_rdp, rot_snap, pos_rdp, pos_snap):
                         [k for k in an.get('keyframes', []) if k.get('channel') == ch and k.get('data_points')],
                         key=lambda k: k['time'],
                     )
-                    if len(ks) <= 2:
+                    if not eps or len(ks) <= 2:
                         continue
                     try:
                         vals = [numeric_vals(k) for k in ks]
