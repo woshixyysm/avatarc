@@ -20,6 +20,7 @@
 #include "ysm2figura/mpm_convert.hpp"
 #include "ysm2figura/nbs_convert.hpp"
 #include "ysm2figura/model_convert.hpp"
+#include "ysm2figura/optimize.hpp"
 
 using namespace ysm2f;
 
@@ -297,6 +298,29 @@ static int runMain(int argc, char** argv) {
     prCmd->add_option("--cell-w", prCellW, "Per-skin render width")->default_val(420);
     prCmd->add_option("--cell-h", prCellH, "Per-skin render height")->default_val(600);
 
+    std::string optzIn, optzOut, optzFormat = "auto", optzProtect = "^(use|swing)", optzMapPath;
+    double optzRotRdp = 0.0, optzPosRdp = 0.0, optzRotSnap = 0.0, optzPosSnap = 0.0;
+    bool optzFoldConst = false, optzCubes = false, optzInvertMap = false, optzWriteMap = false;
+    int optzTexColors = 0;
+    std::vector<std::string> optzRenGroup, optzRenCube;
+    auto* optzCmd = app.add_subcommand("optimize", "Source-to-source optimizer: YSM->YSM, Figura->Figura, .bbmodel->.bbmodel, YSM/Bedrock .json->.json");
+    optzCmd->add_option("-i,--input", optzIn, "Input YSM project dir, Figura avatar dir, .bbmodel file, or model/animation .json file")->required();
+    optzCmd->add_option("-o,--output", optzOut, "Output directory or file (must differ from input)")->required();
+    optzCmd->add_option("--format", optzFormat, "Override directory format: auto | ysm | figura | bbmodel")->default_val("auto");
+    optzCmd->add_option("--rot-rdp", optzRotRdp, "Rotation chord RDP tolerance in degrees (default 0 = off)")->default_val("0");
+    optzCmd->add_option("--pos-rdp", optzPosRdp, "Position chord RDP tolerance in px (default 0 = off)")->default_val("0");
+    optzCmd->add_option("--rot-snap", optzRotSnap, "Rotation numeric grid step snap in degrees (default 0 = off)")->default_val("0");
+    optzCmd->add_option("--pos-snap", optzPosSnap, "Position numeric grid step snap in px (default 0 = off)")->default_val("0");
+    optzCmd->add_flag("--fold-const", optzFoldConst, "Collapse constant keyframe runs keeping endpoints");
+    optzCmd->add_option("--protect-anim", optzProtect, "Regex of animation names never simplified/snapped (default ^(use|swing))")->default_val("^(use|swing)");
+    optzCmd->add_flag("--opt-cubes", optzCubes, "Remove completely zero-size degenerate cubes and orphan refs");
+    optzCmd->add_option("--rename-group", optzRenGroup, "Regex rename for groups/bones as PAT=REPL (repeatable, $1 supported)")->expected(0, -1);
+    optzCmd->add_option("--rename-cube", optzRenCube, "Regex rename for cubes/elements as PAT=REPL (repeatable)")->expected(0, -1);
+    optzCmd->add_option("--name-map", optzMapPath, "JSON object mapping old bone/group names to new names (updates references)");
+    optzCmd->add_flag("--invert-name-map", optzInvertMap, "Invert --name-map direction (deobf / restore original names)");
+    optzCmd->add_flag("--write-name-map", optzWriteMap, "Write name_map.json (old->new) for later restoration via --name-map --invert-name-map");
+    optzCmd->add_option("--tex-colors", optzTexColors, "Palette-quantize PNGs to N colors (1..256, indexed PNG; only replaces when smaller; default 0 = off)")->default_val("0");
+
     // Accept lowercase `-o0`..`-o3` (and reject `-o4`.. as invalid opt level rather than silently treating as output dir "4")
     // by rewriting standalone `-o<digit>` / `-O<digit>` tokens to canonical `-O<digit>`. `-o <dir>` stays untouched.
     std::vector<std::string> normStorage;
@@ -315,6 +339,42 @@ static int runMain(int argc, char** argv) {
     CLI11_PARSE(app, normArgc, normArgv);
 
     try {
+        if (optzCmd->parsed()) {
+            auto parsePairs = [](const std::vector<std::string>& raw) {
+                std::vector<std::pair<std::string, std::string>> out;
+                for (const auto& s : raw) {
+                    size_t eq = s.find('=');
+                    if (eq == std::string::npos) throw std::runtime_error("Expected PAT=REPL for rename option, got: " + s);
+                    out.emplace_back(s.substr(0, eq), s.substr(eq + 1));
+                }
+                return out;
+            };
+            OptimizeOptions oo;
+            oo.format = optzFormat;
+            oo.rotRdp = optzRotRdp;
+            oo.posRdp = optzPosRdp;
+            oo.rotSnap = optzRotSnap;
+            oo.posSnap = optzPosSnap;
+            oo.foldConst = optzFoldConst;
+            oo.protectAnimRegex = optzProtect;
+            oo.optCubes = optzCubes;
+            oo.renameGroups = parsePairs(optzRenGroup);
+            oo.renameCubes = parsePairs(optzRenCube);
+            oo.nameMapPath = optzMapPath;
+            oo.invertNameMap = optzInvertMap;
+            oo.writeNameMap = optzWriteMap || !optzMapPath.empty();
+            oo.texColors = optzTexColors;
+            auto r = optimizeSourceToSource(utf8Path(optzIn), utf8Path(optzOut), oo);
+            std::cout << "OPTIMIZE_OK format=" << r.format
+                      << " anims_simplified=" << r.animationsSimplified
+                      << " kf_dropped=" << r.keyframesDropped
+                      << " kf_snapped=" << r.keyframesSnapped
+                      << " cubes_removed=" << r.cubesRemoved
+                      << " names_renamed=" << r.namesRenamed
+                      << " tex_optimized=" << r.texturesOptimized
+                      << " tex_bytes_saved=" << r.textureBytesSaved << '\n';
+            return 0;
+        }
         if (compileCmd->parsed() || y2fShort->parsed()) {
             ProjectOptions opts;
             auto inPath = utf8Path(inDir); auto outPath = outDir.empty() ? std::filesystem::path() : utf8Path(outDir);

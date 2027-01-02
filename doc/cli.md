@@ -33,6 +33,7 @@ The Lua-generating subcommands (`compile`/`y2f`, `molang`, `geometry`, `controll
 | `mpm2ysm` / `mpm2fig` | Convert MPM model part packs to YSM or Figura |
 | `nbs2ysm` / `nbs2fig` | Convert an NBS song into a YSM music timeline or Figura music-player Lua |
 | `render-preview` | Offline software-render Bedrock geometry + UV textures to a PNG image |
+| `optimize` | Source-to-source optimizer: YSM→YSM, Figura→Figura, `.bbmodel`→`.bbmodel`, model/animation `.json`→`.json` |
 
 ## 1. `compile` (YSM → Figura)
 
@@ -127,3 +128,16 @@ Examples:
 - `cpm2ysm` / `cpm2fig`: `-i` `.cpmproject` zip, folder, or `config.json`; `-o` output dir; `--name`.
 - `mpm2ysm` / `mpm2fig`: `-i` MPM pack zip/folder; `-o` output dir; `--name`, `--parts a,b` (select parts to assemble), or `--all-parts`.
 - `nbs2ysm`: `-i song.nbs`, `-o outDir` (or `--into <existingYsmProject>` to merge); see `avatarc nbs2ysm --help` for loop flags. `nbs2fig` emits a standalone Figura music-player avatar script.
+
+## `optimize` (source-to-source model optimization)
+
+`avatarc optimize -i <input> -o <output> [options]` optimizes a project **without converting its format**: an unpacked YSM project directory → optimized YSM directory, a Figura avatar directory → optimized Figura avatar directory, or a `.bbmodel` / model-animation `.json` file → optimized file. `input` and `output` must be different (and must not overlap) so sources are never modified in place. With no pass flags set, only lossless-preserving directory copy and format identification run; geometry `from`/`to` and pivots are never rounded by default.
+
+Passes (all general, model-agnostic rules):
+- `--rot-rdp <deg>` / `--pos-rdp <px>`: linear chord Ramer–Douglas–Peucker simplification per channel on numeric keyframes. Non-numeric Molang entries act as anchors and are never dropped; rotation defaults to `0` (off) and position defaults to `0` (off) to preserve anti-Z-fighting offsets. Animations matching `--protect-anim <regex>` (default `^(use|swing)`, case-insensitive) are never simplified or snapped. Compact array-valued YSM channels (implicit timing) are left untouched for RDP.
+- `--rot-snap <deg>` / `--pos-snap <px>`: binary-friendly step snapping on numeric keyframes in non-protected tracks (outputs clean decimal strings/numbers, not messy float32 strings).
+- `--fold-const`: collapses constant numeric runs (≥4 identical consecutive keyframes) to their endpoints.
+- `--opt-cubes`: removes completely degenerate all-zero-size cubes (`from == to` on all axes for `.bbmodel`, or `size = [0,0,0]` for YSM geometry) and prunes their references from `outliner` / bone `cubes` lists. Flat 1-thickness planes are never removed.
+- `--rename-group PAT=REPL` (repeatable, ECMAScript regex with `$1` groups): renames groups/bones and synchronizes references — `.bbmodel` outliner group names, `main.lua` (and sibling `*.lua`) exact quoted string literals (`"old"` and `'old'`, never substring matches inside longer strings), YSM bone `name`, bone `parent` references, animation `bones` map keys, and `animation_controllers/*.json` exact string values. `--rename-cube PAT=REPL` does the same for cube/element names (`name` fields only).
+- `--name-map file.json` (`{"old": "new"}` object): applies explicit bone/group name mappings; `--invert-name-map` reverses the mapping direction (deobf / restoring original names). `--write-name-map` writes `name_map.json` (old→new) so names can later be restored with `--name-map name_map.json --invert-name-map`.
+- `--tex-colors N` (`1..256`, default `0` = off): median-cut RGBA palette quantization preserving alpha, encoded as an indexed-color PNG (`PLTE` + `tRNS` + zlib level-9 deflate). Applies to embedded `.bbmodel` data-URI textures and loose `textures/*.png` files, and **only replaces an image when the new PNG is smaller**. Verified decodable by WIC and covered by unit tests.

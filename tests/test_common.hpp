@@ -42,6 +42,7 @@ void testCpmProject();
 void testNbsConvert();
 void testPreserveFlags();
 void testGenericModelFormats();
+void testOptimizeSourceToSource();
 void testDiagnosticsAndOutput();
 void testZipSafetyLimits();
 void testManifestPathSecurity();

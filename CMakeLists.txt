@@ -32,6 +32,7 @@ add_library(avatarc_lib
     src/mpm_convert.cpp
     src/nbs_convert.cpp
     src/model_convert.cpp
+    src/optimize.cpp
     third_party/miniz/miniz.c
     third_party/miniz/miniz_tdef.c
     third_party/miniz/miniz_tinfl.c
@@ -66,6 +67,7 @@ if(BUILD_TESTING)
         tests/test_regressions.cpp
         tests/test_skinpack.cpp
         tests/test_formats.cpp
+        tests/test_optimize.cpp
     )
     target_link_libraries(avatarc_tests PRIVATE avatarc_lib)
     if(MINGW)

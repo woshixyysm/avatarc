@@ -3,6 +3,7 @@
 
 int main() {
     testGenericModelFormats();
+    testOptimizeSourceToSource();
     testPreserveFlags();
     testNbsConvert();
     testCpmProject();
