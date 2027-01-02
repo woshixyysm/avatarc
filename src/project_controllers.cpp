@@ -19,7 +19,8 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                              const std::map<std::string, std::string>& shortToFull,
                              const std::vector<json>& animDocs,
                              std::vector<AnimationController>& controllers,
-                             ControllerCompileResult& ctrlOut, std::vector<Diagnostic>& diags) {
+                             ControllerCompileResult& ctrlOut, std::vector<Diagnostic>& diags,
+                             bool injectedFallbackSwingHand) {
     if (options.compileControllers) {
         std::vector<std::filesystem::path> ctrlPaths;
         if (playerFiles.contains("animation_controllers")) {
@@ -128,7 +129,7 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                 synthCtrls["player.main"] = {{"initial_state", initState}, {"states", states}};
             }
         }
-        if (!existingCtrlIds.count("player.swing") && nonEmptyAnims.count("swing_hand")) {
+        if (!injectedFallbackSwingHand && !existingCtrlIds.count("player.swing") && nonEmptyAnims.count("swing_hand")) {
             synthCtrls["player.swing"] = {
                 {"initial_state", "default"},
                 {"states", {
@@ -234,9 +235,19 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                     stMap[stName] = {{"animations", json::array({swingItems[i].anim})}, {"blend_transition", 0.0},
                                      {"transitions", json::array({json{{"default", "q.all_animations_finished"}}})}};
                 }
-                stMap["default"] = {{"animations", json::array()}, {"blend_transition", 0.0}, {"transitions", defaultTr}};
-                synthCtrls["player.swing_items"] = {{"initial_state", "default"}, {"states", stMap}};
-                existingCtrlIds.insert("player.swing_items");
+                if (injectedFallbackSwingHand) {
+                    // Official SwingPredicate order: item-specific swing:$/#/: branches are tested first;
+                    // if none match (including empty hand or uncovered items), fall back to the default
+                    // swing_hand animation (supplied from YSM built-in default animation library).
+                    defaultTr.push_back(json{{"swing_fallback", "ctrl.swing && !ctrl.playing_extra_animation"}});
+                    stMap["swing_fallback"] = {{"animations", json::array({"swing_hand"})}, {"blend_transition", 0.0},
+                        {"transitions", json::array({json{{"default", "ctrl.playing_extra_animation || q.all_animations_finished"}}})}};
+                }
+                if (!defaultTr.empty()) {
+                    stMap["default"] = {{"animations", json::array()}, {"blend_transition", 0.0}, {"transitions", defaultTr}};
+                    synthCtrls["player.swing_items"] = {{"initial_state", "default"}, {"states", stMap}};
+                    existingCtrlIds.insert("player.swing_items");
+                }
             }
         }
         // YSM built-in hold_mainhand / hold_offhand controllers (PlayerControllerCollection + ConditionalHold):

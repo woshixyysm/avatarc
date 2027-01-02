@@ -167,6 +167,38 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     auto animDocs = loadAnimationFiles(playerFiles, root, result.diagnostics);
     if (hasErrors(result.diagnostics)) return result;
     stripAccessoryAnimationTracks(animDocs, strippedBoneNames);
+    // Official YSM AnimationStore fallback: when a model omits swing_hand, SwingPredicate's default branch
+    // resolves it from the built-in default animation library (builtin/default main.animation.json), whose
+    // generic RightArm / RightForeArm tracks apply to standard-named arm bones. Appended last so model-local
+    // definitions always win in convertAnimations and only bones present in this model are included.
+    bool injectedFallbackSwingHand = false;
+    {
+        bool modelHasSwingHand = false;
+        for (const auto& r : animDocs) {
+            if (r.is_object() && r.contains("animations") && r["animations"].is_object() && r["animations"].contains("swing_hand")) {
+                modelHasSwingHand = true; break;
+            }
+        }
+        if (!modelHasSwingHand) {
+            json fb = json::parse(R"SHJSON({"animations":{"swing_hand":{"animation_length":0.375,"bones":{"RightArm":{"rotation":{"0.0":{"post":[0,0,0],"lerp_mode":"catmullrom"},"0.0833":{"post":[3.52,-3.88,26.13],"lerp_mode":"catmullrom"},"0.1667":{"post":[-40.5,-27,28],"lerp_mode":"catmullrom"},"0.25":{"post":[-47.07,-27.77,9.3],"lerp_mode":"catmullrom"},"0.2917":{"post":[-37.62,-16.75,3.67],"lerp_mode":"catmullrom"},"0.3333":{"post":[-10.22,-7.69,1.48],"lerp_mode":"catmullrom"},"0.375":{"post":[0,0,0],"lerp_mode":"catmullrom"}}},"RightForeArm":{"rotation":{"0.0":{"post":[0,0,0],"lerp_mode":"catmullrom"},"0.0417":{"post":[-17.97,0,0],"lerp_mode":"catmullrom"},"0.0833":{"post":[-122.5,0,0],"lerp_mode":"catmullrom"},"0.2083":{"post":[-76.22,0,0],"lerp_mode":"catmullrom"},"0.25":{"post":[-15,0,0],"lerp_mode":"catmullrom"},"0.2917":{"post":[-0.78,0,0],"lerp_mode":"catmullrom"},"0.375":{"post":[0,0,0],"lerp_mode":"catmullrom"}}}}}}})SHJSON");
+            auto& bones = fb["animations"]["swing_hand"]["bones"];
+            json mappedBones = json::object();
+            auto lowerStr = [](std::string s) { for (auto& ch : s) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a'); return s; };
+            for (auto bit = bones.begin(); bit != bones.end(); ++bit) {
+                std::string bn = bit.key();
+                if (!geo.boneUuids.count(bn)) {
+                    std::string want = lowerStr(bn);
+                    for (const auto& kv : geo.boneUuids) if (lowerStr(kv.first) == want) { bn = kv.first; break; }
+                }
+                if (geo.boneUuids.count(bn)) mappedBones[bn] = bit.value();
+            }
+            if (!mappedBones.empty()) {
+                bones = mappedBones;
+                animDocs.push_back(fb);
+                injectedFallbackSwingHand = true;
+            }
+        }
+    }
     std::vector<ScaleVisibilityBinding> visBindings;
     auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel, &visBindings);
     result.diagnostics.insert(result.diagnostics.end(), animConv.diagnostics.begin(), animConv.diagnostics.end());
@@ -184,7 +216,8 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
     std::vector<AnimationController> controllers;
     ControllerCompileResult ctrlOut;
     if (!project_internal::buildProjectControllers(playerFiles, root, modern, options, geo.bbmodel["animations"],
-                                                   animConv.shortToFull, animDocs, controllers, ctrlOut, result.diagnostics))
+                                                   animConv.shortToFull, animDocs, controllers, ctrlOut, result.diagnostics,
+                                                   injectedFallbackSwingHand))
         return result;
 
     std::string functionDefs;

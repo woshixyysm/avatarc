@@ -38,7 +38,8 @@ bool buildProjectControllers(const json& playerFiles, const std::filesystem::pat
                              const std::map<std::string, std::string>& shortToFull,
                              const std::vector<json>& animDocs,
                              std::vector<AnimationController>& controllers,
-                             ControllerCompileResult& ctrlOut, std::vector<Diagnostic>& diags);
+                             ControllerCompileResult& ctrlOut, std::vector<Diagnostic>& diags,
+                             bool injectedFallbackSwingHand = false);
 bool loadProjectMolangFunctions(const std::filesystem::path& root, const json& playerFiles,
                                 const json& manifest, bool modern, const ProjectOptions& options,
                                 std::string& functionDefs, std::vector<std::string>& initScripts,
