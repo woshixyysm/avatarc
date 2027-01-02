@@ -439,7 +439,7 @@ bool writeToFiguraAvatar(const Scene& s, const std::filesystem::path& outDir, st
         json eIn = toBedrockAnimationTableJson(s, true);
         if (eIn.is_object() && !eIn.empty()) roots.push_back(json{{"format_version", "1.8.0"}, {"animations", eIn}});
         if (!roots.empty()) {
-            auto ac = converter.convertAnimations(roots, gr.boneUuids, false);
+            auto ac = converter.convertAnimations(roots, gr.boneUuids, false, 2, nullptr, &bbmodel["outliner"]);
             diags.insert(diags.end(), ac.diagnostics.begin(), ac.diagnostics.end());
             bbmodel["animations"] = ac.animations;
         }

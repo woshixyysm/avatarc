@@ -368,7 +368,7 @@ static int runMain(int argc, char** argv) {
             if (!geoAnims.empty()) {
                 std::vector<json> docs;
                 for (const auto& p : geoAnims) docs.push_back(ProjectCompiler::loadJsonFile(utf8Path(p)));
-                auto a = conv.convertAnimations(docs, r.boneUuids, geoStrict, opts.optLevel);
+                auto a = conv.convertAnimations(docs, r.boneUuids, geoStrict, opts.optLevel, nullptr, &r.bbmodel["outliner"]);
                 r.bbmodel["animations"] = a.animations;
                 if (geoScale != 1.0) scaleFiguraBbmodel(r.bbmodel, geoScale);
                 r.diagnostics.insert(r.diagnostics.end(), a.diagnostics.begin(), a.diagnostics.end());

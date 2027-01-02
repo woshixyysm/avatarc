@@ -712,10 +712,45 @@ static bool isConstantScaleExpr(const ExprPtr& e) {
 AnimationConversionResult GeometryConverter::convertAnimations(
     const std::vector<json>& animationRoots,
     const std::map<std::string, std::string>& boneUuids,
-    bool strictMolang, int optLevel, std::vector<ScaleVisibilityBinding>* visOut) const {
+    bool strictMolang, int optLevel, std::vector<ScaleVisibilityBinding>* visOut, const json* outlinerForLocators) const {
     struct PendingVisScale { std::string boneUuid; std::string animUuid; std::string luaExpr; };
     std::vector<PendingVisScale> pendingVis;
     AnimationConversionResult result;
+    // Pure locator groups (0 cubes in their whole subtree, e.g. hand item locators) have no geometry whose
+    // size depends on bone scale. Their scale tracks are used for item visibility (0 hides, non-zero shows)
+    // or pose blending (e.g. 1->1.5->2); letting non-unit scale reach the held-item pivot enlarges the item.
+    // Quantize their scale keyframes to 0 / 1 so non-zero scale never magnifies held items while 0 still hides.
+    std::set<std::string> pureLocatorBones;
+    {
+        std::function<bool(const json&, bool)> hasCubes = [&](const json& node, bool) -> bool {
+            bool cubes = false;
+            if (node.contains("children") && node["children"].is_array()) {
+                for (const auto& ch : node["children"]) {
+                    if (ch.is_string()) cubes = true;
+                    else if (ch.is_object() && hasCubes(ch, false)) cubes = true;
+                }
+            }
+            if (!cubes && node.value("name", std::string()).find("ItemPivot") == std::string::npos)
+                pureLocatorBones.insert(node.value("name", std::string()));
+            return cubes;
+        };
+        if (outlinerForLocators && outlinerForLocators->is_array())
+            for (const auto& n : *outlinerForLocators) if (n.is_object()) hasCubes(n, false);
+    }
+    auto quantizeLocatorScale = [&](json& dp) {
+        for (const char* axis : {"x", "y", "z"}) {
+            if (!dp.contains(axis) || !dp[axis].is_string()) continue;
+            std::string expr = dp[axis].get<std::string>();
+            bool isNum = false; double num = 1.0;
+            try {
+                size_t pos = 0; num = std::stod(expr, &pos);
+                while (pos < expr.size() && std::isspace(static_cast<unsigned char>(expr[pos]))) ++pos;
+                isNum = (pos == expr.size());
+            } catch (...) {}
+            if (isNum) dp[axis] = std::string(std::abs(num) < 1e-4 ? "0" : "1");
+            else dp[axis] = std::string("(math.abs((") + expr + ") or 1) < 0.0001 and 0 or 1)";
+        }
+    };
     QueryLayer queries(!strictMolang);
     SemanticOptions sem = queries.semanticOptions();
     sem.strictQueries = strictMolang;
@@ -879,6 +914,8 @@ AnimationConversionResult GeometryConverter::convertAnimations(
                                 json pv = vec3Value(val["post"], def);
                                 dataPoints.push_back({{"x", scalarLua(pv[0], def, fullName + "." + bone + "." + channel)}, {"y", scalarLua(pv[1], def, fullName + "." + bone + "." + channel)}, {"z", scalarLua(pv[2], def, fullName + "." + bone + "." + channel)}});
                             }
+                            if (channel == "scale" && pureLocatorBones.count(bone))
+                                for (auto& dp : dataPoints) quantizeLocatorScale(dp);
                             keyframes.push_back({{"name", ""}, {"uuid", makeUuid(fullName + bone + channel + std::to_string(pt.first))},
                                                 {"color", -1}, {"interpolation", interp}, {"catmullrom_interpolation", json::array()},
                                                 {"time", pt.first}, {"data_points", dataPoints}, {"channel", channel}});

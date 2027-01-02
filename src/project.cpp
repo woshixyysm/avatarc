@@ -200,7 +200,7 @@ ProjectResult ProjectCompiler::compile(const ProjectOptions& options) const {
         }
     }
     std::vector<ScaleVisibilityBinding> visBindings;
-    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel, &visBindings);
+    auto animConv = geoConverter.convertAnimations(animDocs, geo.boneUuids, options.strictMolang, options.optLevel, &visBindings, &geo.bbmodel["outliner"]);
     result.diagnostics.insert(result.diagnostics.end(), animConv.diagnostics.begin(), animConv.diagnostics.end());
     geo.bbmodel["animations"] = animConv.animations;
     if (options.modelScale != 1.0) scaleFiguraBbmodel(geo.bbmodel, options.modelScale);
@@ -374,7 +374,10 @@ local function __ysm_ensure_arm_clean()
       p:setPreRender(function(delta, renderMode, part)
         local okCam, camFp = pcall(function() return renderer and renderer:isFirstPerson() end)
         local fp = (okCam and camFp) and true or false
-        local targetPt = 'Model'
+        -- Keep the arm's native ParentType (LeftArm/RightArm): Figura's FP PartFilterScheme.LEFT_ARM/RIGHT_ARM
+        -- only marks prev=true under a part with that exact ParentType; forcing 'Model' (None) leaves prev=false,
+        -- which makes FP hand rendering void the arm matrices (invisible first-person arms).
+        local targetPt = nm
         if part:getParentType() ~= targetPt then part:setParentType(targetPt) end
         if not fp then
           if prevFp then
