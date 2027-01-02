@@ -78,7 +78,7 @@ static int runMain(int argc, char** argv) {
     compileCmd->add_option("--first-person-arm-z", firstPersonArmZ, "First-person arm depth offset in pixels (default 0)");
     compileCmd->add_option("--first-person-arm-scale", firstPersonArmScale, "First-person arm uniform scale around shoulder pivot in FP (default 1.0)");
     compileCmd->add_flag("--first-person-arm-model", firstPersonArmModel, "Treat model as a dedicated first-person arm model (visible only in first person)");
-    compileCmd->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Lock first-person arms to static bind pose (default on)");
+    compileCmd->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Lock first-person arms to static bind pose (default off)");
     compileCmd->add_flag("--first-person-arm-anim", firstPersonArmAnimOpt, "Allow model animation sway on first-person arms (opt out of static lock)");
     compileCmd->add_flag("--show-cape", showCape, "Keep the vanilla cape visible when hiding other vanilla models");
     compileCmd->add_flag("--first-person-walk-arms", firstPersonWalkArms, "Apply vanilla walking motion to custom first-person arms");
@@ -201,7 +201,7 @@ static int runMain(int argc, char** argv) {
     y2fShort->add_option("--first-person-arm-z", firstPersonArmZ, "First-person arm depth offset (px, default 0)");
     y2fShort->add_option("--first-person-arm-scale", firstPersonArmScale, "First-person arm uniform scale (default 1.0)");
     y2fShort->add_flag("--first-person-arm-model", firstPersonArmModel, "Dedicated first-person arm model (FP only)");
-    y2fShort->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Lock FP arms to static bind pose (default on)");
+    y2fShort->add_flag("--no-first-person-arm-anim", firstPersonArmNoAnim, "Lock FP arms to static bind pose (default off)");
     y2fShort->add_flag("--first-person-arm-anim", firstPersonArmAnimOpt, "Allow model animation sway on FP arms (opt out of lock)");
     addOptLevel(y2fShort);
     y2fShort->add_option("--model-scale", modelScale, "Uniform model scale factor (default 1.0)")
@@ -326,7 +326,7 @@ static int runMain(int argc, char** argv) {
             opts.firstPersonArmZ = firstPersonArmZ;
             opts.firstPersonArmScale = firstPersonArmScale;
             opts.firstPersonArmModel = firstPersonArmModel;
-            opts.firstPersonArmNoAnim = firstPersonArmAnimOpt ? false : true;
+            opts.firstPersonArmNoAnim = firstPersonArmNoAnim && !firstPersonArmAnimOpt;
             opts.showCape = showCape;
             opts.firstPersonWalkArms = firstPersonWalkArms;
             opts.includeActionWheel = !noActionWheel;

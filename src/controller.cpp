@@ -283,6 +283,17 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
         if (sw("hold") || sw("pre_hold") || sw("post_hold") || sw("use") || sw("pre_use") || sw("post_use")) return std::string("LOOP");
         return std::string("DECLARED");
     };
+    // Transient swing animations get a slightly higher slot priority than base/parallel layers so Figura
+    // overrides walk/idle arm rotations on the bones swing actually animates (merge=false per part) instead of
+    // summing rotations. Permanent parallel/hold layers stay at priority 0 so scale=0 visibility tracks on
+    // other parts are never masked by always-on high-priority pure-rotation tracks.
+    auto slotPriority = [&](const std::string& cid) {
+        std::string k = cid;
+        for (auto& ch : k) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+        if (k.rfind("player.", 0) == 0) k = k.substr(7);
+        else if (k.rfind("controller.", 0) == 0) k = k.substr(11);
+        return (k == "swing_items" || k == "swing") ? (kUniformSlotPriority + 10) : kUniformSlotPriority;
+    };
     auto restartOnSwing = [&](const std::string& cid, const std::string& anim) {
         std::string k = cid;
         for (auto& ch : k) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
@@ -332,7 +343,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
                 for (std::size_t ai = 0; ai < s.animations.size(); ++ai) {
                     const auto& a = s.animations[ai];
                     if (ai) lua << ", ";
-                    lua << "{n = " << luaQuote(a.animation) << ", p = " << kUniformSlotPriority
+                    lua << "{n = " << luaQuote(a.animation) << ", p = " << slotPriority(c.id)
                         << ", z = " << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false")
                         << ", l = " << luaQuote(slotLoopMode(c.id, a.animation))
                         << ", r = " << (restartOnSwing(c.id, a.animation) ? "true" : "false")
@@ -344,7 +355,7 @@ ControllerCompileResult ControllerCompiler::compile(const std::vector<AnimationC
                 for (const auto& a : s.animations) {
                     lua << "  do local a = __get_anim(" << luaQuote(a.animation) << "); __sync_slot(" << luaQuote(c.id)
                         << ", a, __clamp_blend(" << compileExpr(a.weight, c.id + "." + sn) << "), "
-                        << kUniformSlotPriority << ", "
+                        << slotPriority(c.id) << ", "
                         << (options_.zeroBoneAnims.count(a.animation) ? "true" : "false") << ", "
                         << luaQuote(slotLoopMode(c.id, a.animation)) << ", "
                         << (restartOnSwing(c.id, a.animation) ? "true" : "false") << ") end\n";

@@ -26,7 +26,7 @@ struct ProjectOptions {
     double firstPersonArmZ = 0.0;
     double firstPersonArmScale = 1.0;
     bool firstPersonArmModel = false;
-    bool firstPersonArmNoAnim = true;
+    bool firstPersonArmNoAnim = false;
     bool showCape = false;
     bool firstPersonWalkArms = false;
     bool includeActionWheel = true;
